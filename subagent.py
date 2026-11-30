@@ -199,7 +199,7 @@ SUBAGENT_DOMAINS: dict[str, dict] = {
             "Do NOT use markdown formatting, bullet points, or numbered lists.\n"
             "Vikunja guidelines:\n"
             "- Dave's task list is his 'not yet finished' pile. Always pass done=false on "
-            "search_tasks and list-style task calls. Only pass done=true (or omit the filter) "
+            "search_tasks and list-style task calls. Only pass done=true "
             "when Dave explicitly asks about completed/done/finished tasks.\n"
             "- Sort by due_date or created when listing tasks so the most relevant appear first.\n"
             "- When creating tasks, pass the project Dave named as project_id, in "
