@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse, JSONResponse
 
+from memory_client import memory_client
 from service_clients import embedding_client, llm_client
 from settings import settings
 from websocket_session import chat_models_payload
@@ -32,7 +33,9 @@ async def health(request: Request):
     )
     database_ready = history is not None
     ready = database_ready and mcp_health["ready"]
-    degraded = mcp_health["degraded"] or llm_health.get("terminal_failures", 0) > 0
+    memory = await memory_client.health()
+    degraded = (mcp_health["degraded"] or llm_health.get("terminal_failures", 0) > 0
+                or not memory["ok"])
     status = "ok" if ready and not degraded else "degraded" if ready else "starting"
     return JSONResponse(
         {
@@ -46,6 +49,7 @@ async def health(request: Request):
             "mcp": mcp_health,
             "llm_chain": llm_health,
             "embedding_chain": embedding_client.get_health(),
+            "memory": memory,
             "pi_brain": pi_brain.health() if pi_brain else {"brain": settings.pi_brain.brain},
         }
     )

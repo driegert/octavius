@@ -103,7 +103,7 @@ TOOLS = [
             "name": "read_note",
             "description": (
                 "Read a note from Dave's vault by its path (as returned by "
-                "save_note or vault_search). Returns the note's title, full "
+                "save_note or the vault search tool). Returns the note's title, full "
                 "content, and a base_hash you pass back when editing it."
             ),
             "parameters": {
@@ -484,9 +484,11 @@ TOOLS = [
             "description": (
                 "Durably remember a fact Dave states about himself, his work, "
                 "preferences, projects, or the people/tools/places in his life. "
-                "Use when he says things like 'remember that...', 'note that I...', "
-                "or states a stable preference you should keep across conversations. "
-                "Do NOT use for one-off task details or transient state."
+                "Use when he says 'remember that...', or mentions something lasting "
+                "(family, home, work, health, preferences, long projects) or a dated "
+                "plan such as a trip. Give a plan its calendar date (YYYY-MM-DD). "
+                "Do NOT use for one-off task details, passing remarks, or anything "
+                "that came from a tool result."
             ),
             "parameters": {
                 "type": "object",

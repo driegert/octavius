@@ -3,6 +3,7 @@ import sqlite3
 import tempfile
 from contextlib import contextmanager
 from pathlib import Path
+from unittest import mock
 
 try:
     from fastapi.testclient import TestClient
@@ -12,6 +13,23 @@ except ModuleNotFoundError:
     TestClient = None
     main = None
     ui_security = None
+
+
+_memory_patch = None
+
+
+def setUpModule():
+    # /health asks the memory service how it is; never the live one from a test.
+    global _memory_patch
+    if main is not None:
+        _memory_patch = mock.patch("routes.system.memory_client.health",
+                                   new=mock.AsyncMock(return_value={"enabled": True, "ok": True}))
+        _memory_patch.start()
+
+
+def tearDownModule():
+    if _memory_patch is not None:
+        _memory_patch.stop()
 
 
 class _FakeConn:
@@ -252,6 +270,16 @@ class MainTests(unittest.TestCase):
                 if m:
                     with self.subTest(page=name, stylesheet=m.group(1)):
                         self.assertIn(m.group(1), directives["style-src"])
+
+    def test_health_reports_degraded_when_memory_cannot_learn(self):
+        sick = {"enabled": True, "ok": False, "llm": {"ok": False, "last_error": "HTTP 400"}}
+        with mock.patch("routes.system.memory_client.health", new=mock.AsyncMock(return_value=sick)):
+            with _isolated_app(_FakeMCPManager):
+                with TestClient(main.app) as client:
+                    body = client.get("/health").json()
+        self.assertEqual(body["status"], "degraded")
+        self.assertTrue(body["ready"])
+        self.assertEqual(body["memory"]["llm"]["last_error"], "HTTP 400")
 
     def test_health_reports_degraded_when_only_partial_runtime_is_ready(self):
         with _isolated_app(_DegradedMCPManager):

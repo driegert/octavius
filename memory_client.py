@@ -58,6 +58,22 @@ class MemoryClient:
             log.warning("memory %s %s failed", method, path, exc_info=True)
             return None
 
+    async def health(self) -> dict:
+        """For Octavius's /health: is the service up, and can it still learn facts?"""
+        if not self.enabled:
+            return {"enabled": False, "ok": True}
+        try:
+            async with self._aclient(1.5) as c:
+                r = await c.get("/healthz")
+                r.raise_for_status()
+                body = r.json()
+        except Exception as exc:
+            return {"enabled": True, "ok": False, "error": type(exc).__name__}
+        llm = body.get("llm") or {}
+        return {"enabled": True, "ok": bool(body.get("ok")) and llm.get("ok", True),
+                "live_facts": body.get("live_facts"), "last_fact_at": body.get("last_fact_at"),
+                "llm": llm}
+
     # --- read path (per turn) ------------------------------------------------
 
     async def fetch_injection(self, user_text: str, *, k: int | None = None):
