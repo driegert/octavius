@@ -5,7 +5,7 @@ Read this before touching conversation recording, summaries/tags, history search
 ## The database
 
 - **The live database is `/media/extra_stuff/octavius/octavius_history.db`**, set by `OCTAVIUS_DB_PATH` in the service unit (not in `~/.config/octavius/env`). The repo-local `octavius_history.db` is a stale leftover that answers queries with wrong numbers. `systemctl --user show octavius -p Environment` is the authority.
-- `schema.sql` holds app-owned tables only; the hybrid-corpus library owns and creates its sidecars in the same file. The same DB is shared with other AI services and exposed through the conversation-history MCP server.
+- `schema.sql` holds app-owned tables only; the hybrid-corpus library owns and creates its sidecars in the same file. The conversation-history MCP server that also exposed this DB was retired 2026-12-18 (`mcp-tools/docs/history.md`).
 - Request handlers and background jobs use short-lived SQLite connections; live conversation sessions keep a dedicated connection until they end. Don't reintroduce a shared app-wide connection.
 - Tests: `create_app`'s lifespan reads `db_init`, `db_path` and `verify_search` from `app.state`; `tests/test_main.py::_isolated_app` patches all of them so a test never touches the real DB.
 

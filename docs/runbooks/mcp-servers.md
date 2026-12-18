@@ -45,4 +45,4 @@ The main agent never sees email/research/task schemas (keeps it at ~20 tools ins
 ## Coding-agent MCP access
 
 - Claude Code (`.mcp.json`) and Codex (`.codex/config.toml`): `paper-search` only, at `http://127.0.0.1:8206/mcp` (`papers-mcp.service`; no PII).
-- `conversation-history` (`http://127.0.0.1:8203/mcp`, mcp-tools `server_history.py`, `conversation-history.service`; also carries the inbox tools `save_to_inbox`, `search_inbox`, `list_inbox`, `get_inbox_item`, `update_inbox_item`) is for local LLMs only, so neither gets it: its database holds excerpts of email, vault, calendar and task results. Removed from `.mcp.json` 2026-12-18.
+- The `conversation-history` MCP server (mcp-tools `server_history.py`, port 8203) was retired 2026-12-18: nothing used it, and Octavius reads its history database directly. If it returns (`mcp-tools/docs/history.md`), keep it to local LLMs: the database holds excerpts of email, vault, calendar and task results.
