@@ -132,8 +132,9 @@ class TTSSettings:
         return "Octavja" if voice in self.female_voices else "Octavius"
 
 
-# lilbuddy 26B 295k, lilripper :8020 262144, workhorse 64K (see docs/pi-backend-design.md).
+# lilbuddy Gufo :8030 262144, lilbuddy 26B 295k, lilripper :8020 262144, workhorse 64K (see docs/pi-backend-design.md).
 DEFAULT_PI_MODEL_CONTEXTS = {
+    "lb-gufo/xray": 262144,
     "lb-unified/gemma4-26b-a4b": 295000,
     "lrv-p01/xray": 262144,
     "wh-vllm/gamma": 65536,
