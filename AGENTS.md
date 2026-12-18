@@ -110,8 +110,9 @@ Tests: `tests/test_<module>.py` per subsystem; WebSocket behaviour in `tests/tes
 
 ## Coding-agent access (Claude Code, Codex)
 
-- **Claude Code** reads `.mcp.json` (approve on first launch): `conversation-history` and `paper-search` (details in `mcp-servers.md`).
-- **Codex** reads `.codex/config.toml`: `paper-search` only. Codex is cloud-connected, so it deliberately does not get `conversation-history`.
+- **Claude Code** reads `.mcp.json` (approve on first launch): `paper-search` only (details in `mcp-servers.md`).
+- **Codex** reads `.codex/config.toml`: `paper-search` only.
+- Both are cloud-connected, so neither gets `conversation-history`: it stores excerpts of email, vault, calendar and task results.
 - `vikunja-tasks`, `evangeline-email`, `calendar` and `vault-search` are intentionally exposed to neither (personal data / PII).
 
 ## Keeping docs current
