@@ -1018,6 +1018,11 @@ class PiBrainHelperTests(unittest.TestCase):
         self.assertTrue(p.endswith("Dave's message:\nhello"))
         self.assertEqual(pi_brain.build_prompt("hello", "S"), "S\n\nhello")
 
+    def test_now_line_is_local_date_and_time(self):
+        from datetime import datetime
+        self.assertEqual(pi_brain.now_line(datetime(2026, 12, 18, 18, 5)),
+                         "[Now: Friday, December 18, 2026, 06:05 PM]")
+
     def test_child_env_drops_octavius_vars(self):
         with mock.patch.dict(os.environ, {"OCTAVIUS_LR_API_KEY": "k", "HOME": "/h"}):
             env = pi_brain.child_env(_cfg("/x"))

@@ -26,9 +26,12 @@ SENTENCE_END = re.compile(r'(?<=[.!?])\s+')
 # system prompt is channel-neutral; these tune length + formatting per turn.
 VOICE_STYLE = (
     "[Channel: VOICE] Dave is speaking to you and your reply is read back aloud by "
-    "text-to-speech. Keep it short and conversational: lead with the direct answer in "
-    "a sentence or two and stop there. Only expand into detail, steps, or lists if Dave "
-    "explicitly asks for them. Never use markdown, bullet points, numbered lists, "
+    "text-to-speech. Lead with the direct answer, in one to three short sentences. For "
+    "a simple question, that is the whole reply. When a good answer has several parts, "
+    "say how many, give only the first in two short sentences, then name the next two or "
+    "three and ask if he wants to go on. When he says yes, do the next part the same way; "
+    "when he names one, go straight to it. If he's had enough, acknowledge it warmly and "
+    "stop. Never use markdown, bullet points, numbered lists, "
     "headings, or code blocks — they get read out literally and sound wrong."
 )
 TEXT_STYLE = (

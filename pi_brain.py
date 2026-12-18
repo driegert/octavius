@@ -33,6 +33,7 @@ import os
 import re
 import signal
 import time
+from datetime import datetime
 from pathlib import Path
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
@@ -347,6 +348,12 @@ def build_prompt(text: str, style: str, memory: str = "", seed: str = "", contex
     else:
         blocks.append(text)
     return "\n\n".join(blocks)
+
+
+def now_line(now: datetime | None = None) -> str:
+    """The current local time, for the turn's message: pi's system prompt has only the date,
+    and a time there would change the cached prefix every turn."""
+    return f"[Now: {(now or datetime.now()).strftime('%A, %B %d, %Y, %I:%M %p')}]"
 
 
 def child_env(cfg, model: str | None = None) -> dict[str, str]:
@@ -1081,7 +1088,7 @@ async def stream_pi_turn(
         except Exception:
             log.warning("Reader chat context failed; the turn proceeds without it", exc_info=True)
     style = _style_directive(source, math=getattr(state, "renders_math", False) is True)
-    message = build_prompt(user_text, style, memory, seed, context)
+    message = build_prompt(user_text, f"{style}\n{now_line()}", memory, seed, context)
 
     async with proc.lock:
         proc.last_used = time.monotonic()
