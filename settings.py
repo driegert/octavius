@@ -158,6 +158,7 @@ DEFAULT_PI_READER_MODELS = [
 # default must not be the Reader menu's thinking-off 12B.
 DEFAULT_PI_CHAT_MODELS = [
     {"id": "auto", "label": "Auto", "model": None, "thinking": None},
+    {"id": "qwen4", "label": "Qwen4 35B-A3B", "model": "lb-gufo/xray", "thinking": None},
     *DEFAULT_PI_READER_MODELS,
 ]
 
