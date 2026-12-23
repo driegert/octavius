@@ -44,11 +44,11 @@ class ChatModelTests(unittest.TestCase):
             h = self._handler()
             conv = h.state.history_session.conv_id
             with patch.object(type(settings.pi_brain), "enabled", new_callable=mock.PropertyMock, return_value=True):
-                await h.handle_chat_model({"model": "xray"})
+                await h.handle_chat_model({"model": "violet"})
             ack = self._last(h, "chat_model")
-            self.assertEqual((ack["model"], ack["label"]), ("xray", "Xray: Inkling2 Mini"))
+            self.assertEqual((ack["model"], ack["label"]), ("violet", "Violet: Inkling2 Mini"))
             self.assertEqual(ack["default"], "auto")
-            self.assertEqual(self.prefs[-1], (conv, "lrv-p01/xray", None))
+            self.assertEqual(self.prefs[-1], (conv, "router/violet", None))
             self.assertEqual(self.warms[-1], (conv, "chat_model"))
             # Back to Auto clears the preference (prefer with no model).
             await h.handle_chat_model({"model": "auto"})
@@ -62,7 +62,7 @@ class ChatModelTests(unittest.TestCase):
     def test_choice_carries_over_new_chat_and_load(self):
         async def run():
             h = self._handler()
-            await h.handle_chat_model({"model": "gamma"})
+            await h.handle_chat_model({"model": "qwen4"})
             old = h.state.history_session.conv_id
             h.state.history_session.add_message("user", "hello")
             h.state.history_session.add_message("assistant", "hi")
@@ -70,11 +70,11 @@ class ChatModelTests(unittest.TestCase):
             await h.handle_reset({})
             fresh = h.state.history_session.conv_id
             self.assertNotEqual(fresh, old)
-            self.assertEqual(self.prefs[-1], (fresh, "wh-vllm/gamma", "off"))
+            self.assertEqual(self.prefs[-1], (fresh, "router/uv", None))
 
             await h.handle_load_conversation({"conversation_id": old})
             loaded = h.state.history_session.conv_id
-            self.assertEqual(self.prefs[-1], (loaded, "wh-vllm/gamma", "off"))
+            self.assertEqual(self.prefs[-1], (loaded, "router/uv", None))
             # Applied before the load's warm, so the warm is on the chosen model.
             self.assertEqual(self.warms[-1], (loaded, "load_conversation"))
 
@@ -93,17 +93,17 @@ class ChatModelTests(unittest.TestCase):
         async def run():
             h = self._handler()
             h.state.doc_chat_id = 7
-            await h.handle_chat_model({"model": "xray"})
+            await h.handle_chat_model({"model": "violet"})
             self.assertEqual(self.prefs, [])
-            self.assertEqual(self._last(h, "chat_model")["model"], "xray")
+            self.assertEqual(self._last(h, "chat_model")["model"], "violet")
 
         asyncio.run(run())
 
     def test_native_brain_stores_the_choice_without_a_pi_manager(self):
         async def run():
             h = self._handler(pi=False)
-            await h.handle_chat_model({"model": "xray"})
-            self.assertEqual(h.state.chat_model, "xray")
+            await h.handle_chat_model({"model": "violet"})
+            self.assertEqual(h.state.chat_model, "violet")
             self.assertIs(self._last(h, "chat_model")["enabled"], chat_models_payload()["enabled"])
 
         asyncio.run(run())

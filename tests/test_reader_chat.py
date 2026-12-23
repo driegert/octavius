@@ -295,23 +295,23 @@ class DocChatOpenTests(unittest.TestCase):
                 request_warm=lambda *a, **k: None, discard=mock.AsyncMock())
             await h.handle_doc_chat_open({"doc_id": self.doc_id, "model": "no-such-model"})
             opened = self._last(h, "doc_chat_opened")
-            self.assertEqual([m["id"] for m in opened["models"]], ["gamma", "gemma4-26b", "xray", "uv"])
-            self.assertEqual(opened["model"], "gamma")  # unknown: the default
+            self.assertEqual([m["id"] for m in opened["models"]], ["violet", "qwen4", "jade", "gemma4-26b"])
+            self.assertEqual(opened["model"], "violet")  # unknown: the default
             conv = opened["conversation_id"]
-            self.assertEqual(prefs[-1], (conv, "wh-vllm/gamma", "off"))
-            await h.handle_doc_chat_model({"model": "xray"})
-            self.assertEqual(self._last(h, "doc_chat_model")["model"], "xray")
-            self.assertEqual(prefs[-1], (conv, "lrv-p01/xray", None))
+            self.assertEqual(prefs[-1], (conv, "router/violet", "off"))
+            await h.handle_doc_chat_model({"model": "jade"})
+            self.assertEqual(self._last(h, "doc_chat_model")["model"], "jade")
+            self.assertEqual(prefs[-1], (conv, "router/jade", None))
             # Remembered choice on open.
-            await h.handle_doc_chat_open({"doc_id": self.doc_id, "model": "uv"})
-            self.assertEqual(self._last(h, "doc_chat_opened")["model"], "uv")
+            await h.handle_doc_chat_open({"doc_id": self.doc_id, "model": "qwen4"})
+            self.assertEqual(self._last(h, "doc_chat_opened")["model"], "qwen4")
 
         asyncio.run(run())
 
     def test_model_change_outside_a_reader_chat_is_ignored(self):
         async def run():
             h = self._handler()
-            await h.handle_doc_chat_model({"model": "xray"})
+            await h.handle_doc_chat_model({"model": "jade"})
             self.assertFalse([m for m in h.ws.sent if m.get("type") == "doc_chat_model"])
 
         asyncio.run(run())

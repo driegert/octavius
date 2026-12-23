@@ -27,6 +27,9 @@ CHAIN_VARS = [
     "OCTAVIUS_READER_LLM_FALLBACK_MODEL",
     "OCTAVIUS_SUMMARY_URL",
     "OCTAVIUS_SUMMARY_MODEL",
+    "OCTAVIUS_SUMMARY_FALLBACK_URL",
+    "OCTAVIUS_SUMMARY_FALLBACK_MODEL",
+    "OCTAVIUS_EMBEDDING_CHAIN",
 ]
 
 
@@ -57,45 +60,47 @@ class ModelsFileTests(unittest.TestCase):
 
     def test_absent_file_falls_back_to_code_defaults(self):
         _, st = self._load()
-        self.assertEqual(st.llm_chain[0]["url"], "http://lilbuddy:8010/v1/chat/completions")
-        self.assertEqual(st.llm_chain[0]["model"], "gemma4-26b-a4b")
+        self.assertEqual(st.llm_chain[0]["url"], "http://lilripper:8088/v1/chat/completions")
+        self.assertEqual(st.llm_chain[0]["model"], "xray")
 
     def test_code_defaults_match_live_routing(self):
         """With no models.json the code defaults must be today's live routing."""
         _, st = self._load()
+        router = "http://lilripper:8088/v1/chat/completions"
+        wh = "http://workhorse:8010/v1/chat/completions"
         lb = "http://lilbuddy:8010/v1/chat/completions"
-        lr = "http://lilripper:8020/v1/chat/completions"
-        ts = "http://workhorse:8010/v1/chat/completions"
-        self.assertEqual(
-            [(e["url"], e["model"]) for e in st.llm_chain],
-            [(lb, "gemma4-26b-a4b"), (lr, "xray"), (ts, "gamma")],
-        )
+        pair = [(router, "xray"), (wh, "gamma")]
+        self.assertEqual([(e["url"], e["model"]) for e in st.llm_chain], pair)
+        self.assertEqual([(e["url"], e["model"]) for e in st.vision_llm_chain], pair)
         self.assertEqual(
             st.subagent_llm_chain,
             [
-                {"url": ts, "model": "gamma", "role": "primary", "capacity": 3},
-                {"url": lr, "model": "xray", "role": "fallback", "capacity": 2},
+                {"url": router, "model": "violet", "role": "primary", "capacity": 3},
+                {"url": lb, "model": "gemma4-26b-a4b", "role": "fallback", "capacity": 2},
             ],
         )
         self.assertEqual(
-            [(e["url"], e["model"]) for e in st.vision_llm_chain],
-            [(lb, "gemma4-26b-a4b"), (lr, "xray")],
+            [(st.reader.llm_url, st.reader.llm_model), (st.reader.llm_fallback_url, st.reader.llm_fallback_model)], pair
         )
-        self.assertEqual((st.reader.llm_url, st.reader.llm_model), (ts, "gamma"))
         self.assertEqual(
-            (st.reader.llm_fallback_url, st.reader.llm_fallback_model), (lr, "xray")
+            [(st.summary_url, st.summary_model), (st.summary_fallback_url, st.summary_fallback_model)], pair
         )
-        self.assertEqual((st.summary_url, st.summary_model), (ts, "gamma"))
-        self.assertEqual(
-            (st.summary_fallback_url, st.summary_fallback_model), (lr, "xray")
-        )
+        self.assertEqual([e["url"].split("/v1")[0] for e in st.embedding_chain],
+                         ["http://lilripper:8088", "http://lilbuddy:8020"])
+
+    def test_no_chain_names_one_url_twice(self):
+        """Endpoints are told apart by url alone, so a repeated one would hide the second model."""
+        _, st = self._load()
+        for chain in (st.llm_chain, st.subagent_llm_chain, st.vision_llm_chain, st.embedding_chain):
+            urls = [e["url"] for e in chain]
+            self.assertEqual(len(urls), len(set(urls)))
 
     def test_code_default_tts_is_phonon(self):
         for var in list(os.environ):
             if var.startswith("OCTAVIUS_TTS_"):
                 os.environ.pop(var)
         _, st = self._load()
-        self.assertEqual(st.tts.url, "http://lilripper:8881/v1/audio/speech")
+        self.assertEqual(st.tts.url, "http://lilripper:8088/v1/audio/speech")
         self.assertEqual(st.tts.model, "phonon-31m-en")
         self.assertEqual(st.tts.voice, "Imogen")
         self.assertEqual(st.tts.agent_voice, "Delia")
@@ -131,7 +136,7 @@ class ModelsFileTests(unittest.TestCase):
 
     def test_unlisted_role_keeps_its_code_default(self):
         _, st = self._load({"roles": {"main": [{"url": "http://h:1/v1", "model": "m"}]}})
-        self.assertEqual(st.vision_llm_chain[0]["url"], "http://lilbuddy:8010/v1/chat/completions")
+        self.assertEqual(st.vision_llm_chain[0]["url"], "http://lilripper:8088/v1/chat/completions")
 
     def test_single_endpoint_roles_read_url_and_model(self):
         _, st = self._load({
@@ -155,7 +160,7 @@ class ModelsFileTests(unittest.TestCase):
             ]}
         })
         self.assertEqual(st.summary_model, "primary-m")
-        self.assertEqual(st.summary_fallback_model, "xray")
+        self.assertEqual(st.summary_fallback_model, "gamma")
 
     def test_reader_fallback_reads_the_second_entry(self):
         """The reader is single-endpoint per call, but the role's second entry
@@ -190,7 +195,7 @@ class ModelsFileTests(unittest.TestCase):
             os.environ.pop(var, None)
         _, st = self._load()
         pi = st.pi_brain
-        self.assertEqual(pi.fallback_models, ("lrv-p01/xray", "wh-vllm/gamma"))
+        self.assertEqual(pi.fallback_models, ("router/uv", "lb-unified/gemma4-26b-a4b", "wh-vllm/gamma"))
         self.assertEqual((pi.failover_cooldown_s, pi.silence_timeout_s), (300.0, 30.0))
         self.assertEqual((pi.first_output_timeout_s, pi.tool_timeout_s), (60.0, 120.0))
         self.assertEqual(pi.model_contexts["wh-vllm/gamma"], 65536)

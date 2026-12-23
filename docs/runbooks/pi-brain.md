@@ -28,11 +28,11 @@ pi_harness `octavius-warm.ts`, RPC prompt `/warm`. `stt_start`, a `typing_start`
 
 Octavius-driven over RPC (`set_model`); pi's own auto-retry is off.
 
-- Hops: `OCTAVIUS_PI_MODEL`, then `OCTAVIUS_PI_FALLBACK_MODELS`. Live (`~/.config/octavius/env`, set 2026-12-18): `lrv-p01/xray` (lilripper:8020, Inkling2-mini; Dave's default for speed) → `lb-gufo/xray` (lilbuddy:8030, Gufo, Qwen4-35B-A3B; better on misheard speech, pickable as `qwen4` in the agent menu) → `lb-unified/gemma4-26b-a4b` → `wh-vllm/gamma`. `xray` is a role name: a different model on each host. Code defaults (env unset): `lb-unified/gemma4-26b-a4b`, then `lrv-p01/xray,wh-vllm/gamma`.
+- Hops: `OCTAVIUS_PI_MODEL`, then `OCTAVIUS_PI_FALLBACK_MODELS`. Since 2026-12-22 (code defaults and `~/.config/octavius/env`): `router/violet` (Inkling2-mini) → `router/uv` (Qwen4) → `lb-unified/gemma4-26b-a4b` → `wh-vllm/gamma`. The last two do not use the model router, so pi answers with it down.
 - A turn moves on a provider error (5xx, 401, 400/404, refused connect) or when the model is silent for `OCTAVIUS_PI_FIRST_OUTPUT_TIMEOUT_S` (60, before first output) or `OCTAVIUS_PI_SILENCE_TIMEOUT_S` (30, after; thinking counts, tool runs do not). It resumes in the same pi session with a short note; a tool that already ran is not re-run.
 - A context overflow moves that turn alone to a bigger-window hop (`OCTAVIUS_PI_MODEL_CONTEXTS`), never touching the shared hop.
 - One shared current hop (`FailoverState`): new processes start on it, live ones `set_model` before their turn, and `OCTAVIUS_PI_FAILOVER_COOLDOWN_S` (300) later the next turn tries the primary again. Each failover logs at WARNING; `/health` → `pi_brain.failover`.
-- pi's own key for lilripper `:8020` is `PI_AGENT_LR_API_KEY` (pi_harness models.json, provider `lrv-p01`), exported by the service drop-in like `OCTAVIUS_LR_API_KEY`. Without it the `:8020` hop is invisible to pi.
+- pi's key for the router is `MODEL_ROUTER_KEY` (pi_harness models.json, provider `router`), from the service drop-in `model-router.conf`. Without it both router hops 401.
 
 ## Model menus
 

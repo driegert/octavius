@@ -397,7 +397,7 @@ class ServiceClientsTests(unittest.IsolatedAsyncioTestCase):
         captured: dict = {}
 
         class _Capturing(_RecordingAsyncClient):
-            async def post(self, url, json=None):
+            async def post(self, url, json=None, headers=None):
                 captured["url"] = url
                 captured["json"] = json
                 resp = _FakeResponse("ignored")
@@ -418,7 +418,7 @@ class ServiceClientsTests(unittest.IsolatedAsyncioTestCase):
         captured: dict = {}
 
         class _Capturing(_RecordingAsyncClient):
-            async def post(self, url, json=None):
+            async def post(self, url, json=None, headers=None):
                 captured["json"] = json
                 resp = _FakeResponse("ignored")
                 resp.json = lambda: {"embedding": [1.0]}
@@ -509,7 +509,7 @@ class EmbeddingConnectTimeoutTests(unittest.IsolatedAsyncioTestCase):
         client = EmbeddingClient(_embed_chain())
         calls = []
 
-        def fake_post(url, json=None, timeout=None):
+        def fake_post(url, json=None, timeout=None, headers=None):
             calls.append(url)
             if url == PRIMARY:
                 raise requests.exceptions.ConnectTimeout("no route")
@@ -530,7 +530,7 @@ class EmbeddingConnectTimeoutTests(unittest.IsolatedAsyncioTestCase):
         client = EmbeddingClient([{"url": PRIMARY, "model": "bge", "schema": "openai"}])
         captured = {}
 
-        def fake_post(url, json=None, timeout=None):
+        def fake_post(url, json=None, timeout=None, headers=None):
             captured["timeout"] = timeout
             resp = _FakeResponse("ignored")
             resp.json = lambda: {"data": [{"embedding": [1.0]}]}
@@ -668,7 +668,7 @@ class EmbeddingCircuitBreakerTests(unittest.IsolatedAsyncioTestCase):
             async def __aexit__(self, *exc):
                 return False
 
-            async def post(self, url, json=None):
+            async def post(self, url, json=None, headers=None):
                 await asyncio.sleep(10)
 
         with patch("service_clients.httpx.AsyncClient", return_value=_Hanging()):
@@ -720,6 +720,7 @@ class LLMAuthHeaderTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(env_patcher.stop)
         os.environ.pop("OCTAVIUS_LLM_API_KEYS", None)
         os.environ.pop("OCTAVIUS_LR_API_KEY", None)
+        os.environ.pop("MODEL_ROUTER_KEY", None)
 
     def test_env_keys_are_normalized_to_origin(self):
         env = {"OCTAVIUS_LLM_API_KEYS": f'{{"{KEYED}": "sk-abc"}}'}
@@ -793,6 +794,39 @@ class LLMAuthHeaderTests(unittest.IsolatedAsyncioTestCase):
         }
         with patch.dict(os.environ, env):
             self.assertEqual(_llm_api_keys(), {"http://lilripper:8010": "sk-abc"})
+
+    def test_the_router_key_goes_to_the_router_only(self):
+        with patch.dict(os.environ, {"MODEL_ROUTER_KEY": "mr", "OCTAVIUS_LR_API_KEY": "sk-direct"}):
+            keys = _llm_api_keys()
+        self.assertEqual(keys.pop("http://lilripper:8088"), "mr")
+        self.assertEqual(set(keys.values()), {"sk-direct"})
+
+    async def test_speech_and_embeddings_send_the_router_key(self):
+        router = "http://lilripper:8088"
+        tts = TTSClient(url=f"{router}/v1/audio/speech", model="m", voice="Imogen", voices=["Imogen"], response_format="wav")
+        stt = service_clients.STTClient(f"{router}/api/transcribe")
+        embed = service_clients.EmbeddingClient([
+            {"url": f"{router}/v1/embeddings", "model": "embed", "schema": "openai"},
+            {"url": "http://lilbuddy:8020/v1/embeddings", "model": "bge-m3", "schema": "openai"},
+        ])
+        seen = []
+
+        def answer(request):
+            seen.append((request.url.host, request.url.path, request.headers.get("Authorization")))
+            if request.url.path == "/v1/embeddings" and request.url.host == "lilripper":
+                return httpx.Response(400)
+            return httpx.Response(200, json={"text": "hi", "data": [{"embedding": [1.0]}]})
+
+        real = httpx.AsyncClient
+        with patch.dict(service_clients.settings.llm_api_keys, {router: "mr"}, clear=True), \
+             patch("service_clients.httpx.AsyncClient", lambda **kw: real(transport=httpx.MockTransport(answer), **kw)):
+            await tts.synthesize("hello")
+            await stt.transcribe(b"x")
+            await stt.transcribe_pcm(b"x")
+            self.assertIsNotNone(await embed.aembed_text("x", timeout=5))
+        self.assertEqual({key for host, _, key in seen if host == "lilripper"}, {"Bearer mr"})
+        self.assertEqual([key for host, _, key in seen if host == "lilbuddy"], [None])
+        self.assertEqual(len(seen), 5)
 
     def test_auth_headers_only_for_keyed_origin(self):
         self.assertEqual(auth_headers(KEYED), {"Authorization": "Bearer sk-abc"})

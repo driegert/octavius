@@ -24,7 +24,7 @@ CHAIN_TIMEOUT = httpx.Timeout(120.0, connect=5.0)
 
 
 def auth_headers(url: str) -> dict[str, str]:
-    """Bearer header for an LLM endpoint behind auth, or {} for open endpoints."""
+    """Bearer header for an endpoint behind auth, or {} for open endpoints."""
     key = settings.llm_api_keys.get(endpoint_origin(url))
     return {"Authorization": f"Bearer {key}"} if key else {}
 
@@ -107,7 +107,7 @@ class STTClient:
             resp = await client.post(
                 self.url,
                 content=audio_bytes,
-                headers={"Content-Type": "audio/webm"},
+                headers={"Content-Type": "audio/webm", **auth_headers(self.url)},
             )
             resp.raise_for_status()
             return resp.json().get("text", "").strip()
@@ -118,7 +118,7 @@ class STTClient:
             resp = await client.post(
                 self.url,
                 content=pcm_bytes,
-                headers={"Content-Type": "application/octet-stream"},
+                headers={"Content-Type": "application/octet-stream", **auth_headers(self.url)},
             )
             resp.raise_for_status()
             return resp.json().get("text", "").strip()
@@ -148,6 +148,7 @@ class TTSClient:
                     "model": self.model,
                     "response_format": self.response_format,
                 },
+                headers=auth_headers(self.url),
             )
             resp.raise_for_status()
             return resp.content
@@ -812,6 +813,7 @@ class EmbeddingClient:
                             url,
                             json=self._build_payload(entry, text),
                             timeout=(self._connect_timeout(timeout), timeout),
+                            headers=auth_headers(url),
                         )
                         resp.raise_for_status()
                         vec = np.array(self._extract_vector(entry, resp.json()), dtype=np.float32)
@@ -859,6 +861,7 @@ class EmbeddingClient:
                             resp = await client.post(
                                 url,
                                 json=self._build_payload(entry, text),
+                                headers=auth_headers(url),
                             )
                             resp.raise_for_status()
                             vec = np.array(self._extract_vector(entry, resp.json()), dtype=np.float32)

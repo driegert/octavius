@@ -132,34 +132,44 @@ class TTSSettings:
         return "Octavja" if voice in self.female_voices else "Octavius"
 
 
-# lilbuddy Gufo :8030 262144, lilbuddy 26B 295k, lilripper :8020 262144, workhorse 64K (see docs/pi-backend-design.md).
+# Hops after router/violet. The last two are direct, so pi still answers with the router down.
+DEFAULT_PI_FALLBACK_MODELS = ("router/uv", "lb-unified/gemma4-26b-a4b", "wh-vllm/gamma")
+
+# As the router lists them, then the two direct hops (see docs/pi-backend-design.md).
 DEFAULT_PI_MODEL_CONTEXTS = {
-    "lb-gufo/xray": 262144,
-    "lb-unified/gemma4-26b-a4b": 295000,
-    "lrv-p01/xray": 262144,
+    "router/violet": 335104,
+    "router/uv": 262144,
+    "router/jade": 262144,
+    "router/xray": 147456,
+    "lb-unified/gemma4-26b-a4b": 147456,
     "wh-vllm/gamma": 65536,
 }
 
-# Models Dave can pick in /reader's chat panel; the first is the default. `thinking` is a pi
-# thinking level, or null for the level the process starts with. The 12B without thinking
-# answers a document question in ~1-2 s where the 26B thinks for 8-17 s (measured
-# 2026-10-31), and the document anchors it; the others are there for questions that matter.
+# Models Dave can pick, by router tier. Clients remember a pick by `id`: never give an old id to
+# another model ("xray" and "uv" meant other models before 2026-12-22, so they are not used).
+_VIOLET = {"id": "violet", "label": "Violet: Inkling2 Mini", "model": "router/violet", "thinking": None}
+_PI_MODELS = [
+    {"id": "qwen4", "label": "UV: Qwen4 35B-A3B", "model": "router/uv", "thinking": None},
+    {"id": "jade", "label": "Jade: NemoChonk Nano 95B", "model": "router/jade", "thinking": None},
+    {"id": "gemma4-26b", "label": "Xray: Gemma4 26B-A4B", "model": "router/xray", "thinking": None},
+]
+
+# /reader's chat panel; the first is the default. `thinking` is a pi thinking level, or null for
+# the level the process starts with. Off by default: the document anchors the answer.
 DEFAULT_PI_READER_MODELS = [
-    {"id": "gamma", "label": "Gamma: Gemma4 12B (fast)", "model": "wh-vllm/gamma", "thinking": "off"},
-    {"id": "gemma4-26b", "label": "Gemma4 26B-A4B", "model": "lb-unified/gemma4-26b-a4b", "thinking": None},
-    {"id": "xray", "label": "Xray: Inkling2 Mini", "model": "lrv-p01/xray", "thinking": None},
-    {"id": "uv", "label": "UV: GLM-5.3 Flash", "model": "lr-p23/uv", "thinking": None},
+    {**_VIOLET, "label": "Violet: Inkling2 Mini (fast)", "thinking": "off"},
+    *_PI_MODELS,
 ]
 
 # Models Dave can pick for the agent's own conversations (`chat_model` WS frame,
 # GET /api/chat-models); the first is the default. "auto" (model null) is the shared
 # failover chain with the process's own thinking level: Dave turned thinking off on the
 # agent once (2026-08-26) and reverted it two days later over answer quality, so the
-# default must not be the Reader menu's thinking-off 12B.
+# default must not be the Reader menu's thinking-off entry.
 DEFAULT_PI_CHAT_MODELS = [
     {"id": "auto", "label": "Auto", "model": None, "thinking": None},
-    {"id": "qwen4", "label": "Qwen4 35B-A3B", "model": "lb-gufo/xray", "thinking": None},
-    *DEFAULT_PI_READER_MODELS,
+    _VIOLET,
+    *_PI_MODELS,
 ]
 
 
@@ -185,7 +195,7 @@ class PiBrainSettings:
     warm_debounce_s: float = 5.0
     warm_retry_s: float = 60.0
     # Failover (rollout step 4): the hops after `model`, in order, as pi provider/model ids.
-    fallback_models: tuple = ("lrv-p01/xray", "wh-vllm/gamma")
+    fallback_models: tuple = DEFAULT_PI_FALLBACK_MODELS
     # How long failed-over processes stay on a fallback before the next turn tries `model` again.
     failover_cooldown_s: float = 300.0
     # Longest the model may go without a streaming event (thinking deltas count), from the
@@ -613,6 +623,11 @@ KEYED_LR_ORIGINS = (
     "http://lilripper:8020",
 )
 
+# The model router (lilripper, repo model-router): one address for models, embeddings and speech.
+# Its key is this machine's, MODEL_ROUTER_KEY, from ~/.config/model-router.env via the service
+# drop-in. No OCTAVIUS_ prefix, so pi's child process (pi_brain.child_env) gets it too.
+ROUTER_ORIGIN = "http://lilripper:8088"
+
 
 def _llm_api_keys() -> dict[str, str]:
     """Resolve bearer tokens for LLM endpoints, keyed by origin.
@@ -629,6 +644,8 @@ def _llm_api_keys() -> dict[str, str]:
        systemd EnvironmentFile is easy to get subtly wrong (and a mangled key
        fails as a 401, which the chain client reports as an ordinary failover,
        not as an auth error).
+
+    ``MODEL_ROUTER_KEY`` is the router's, and only the router gets it.
     """
     raw = _env_json("OCTAVIUS_LLM_API_KEYS", {})
     if not isinstance(raw, dict):
@@ -638,69 +655,52 @@ def _llm_api_keys() -> dict[str, str]:
     if direct:
         for origin in KEYED_LR_ORIGINS:
             keys[origin] = direct
+    if router_key := _env_str("MODEL_ROUTER_KEY", "").strip():
+        keys[ROUTER_ORIGIN] = router_key
     return keys
 
 
 def load_settings() -> Settings:
-    # Code defaults mirror the live ~/.config/octavius/models.json as of
-    # 2026-10-28 (models.json and env still override these). The model id is
-    # load-bearing on every endpoint: an alias absent from that endpoint's
-    # catalog hard-400s and silently burns a failover hop, so re-curl /v1/models
-    # (scripts/octavius-models check) after any router rebuild.
+    # Code defaults mirror the live ~/.config/octavius/models.json as of 2026-12-22 (models.json and
+    # env still override these).
     #
-    # Main chain:
-    #  1. lilbuddy:8010 gemma4-26b-a4b — primary (open; --parallel 2, shared with
-    #     the vision primary). A thinking model that returns reasoning in a
-    #     separate `reasoning_content` field, which agent.py ignores; anything
-    #     that sends max_tokens to it must budget for reasoning tokens. Size any
-    #     new lilbuddy alias against the whole box's residency budget: an OOM
-    #     there once took every port on the box down.
-    #  2. lilripper:8020 xray — vLLM, behind auth, effectively always
-    #     warm. Fallback only: Dave loads other models there by hand, and as a
-    #     primary every turn would evict them. lilripper:8010 now serves only
-    #     uv and is not used by Octavius.
-    #  3. workhorse:8010 gamma — third host, so voice survives lilbuddy
-    #     and lilripper both being down. vLLM, open, 64K ctx, text-only (image
-    #     turns use the vision chain). Was triplestuffed:8010 until 2026-10-31,
-    #     when triplestuffed stopped serving gemma4-12b.
+    # Every primary goes through the model router; every fallback is a direct, open address on a
+    # DIFFERENT machine, so a role survives both a dead machine and a dead router. Keep each url
+    # once per chain: endpoints are told apart by url alone (`urls=` filters, the subagent
+    # dispatcher, health counters), so two router models in one chain would be taken for one.
+    #
+    # Router names: xray = Gemma4-26B-A4B on lilbuddy, violet = Inkling2-mini on lilripper (the
+    # router falls over to workhorse by itself). `gamma` on workhorse:8010 is whatever Dave serves
+    # there; Inkling2-mini since 2026-12-22.
+    #
+    # xray, not violet, wherever thinking is off: Inkling ignores `enable_thinking: false` and
+    # still thinks a little, Gemma does not (measured 2026-12-22).
+    router = f"{ROUTER_ORIGIN}/v1/chat/completions"
+    workhorse = "http://workhorse:8010/v1/chat/completions"
     llm_chain = _role_chain(
         "main",
         "OCTAVIUS_LLM_CHAIN",
-        [
-            {"url": "http://lilbuddy:8010/v1/chat/completions", "model": "gemma4-26b-a4b"},
-            {"url": "http://lilripper:8020/v1/chat/completions", "model": "xray"},
-            {"url": "http://workhorse:8010/v1/chat/completions", "model": "gamma"},
-        ],
+        [{"url": router, "model": "xray"}, {"url": workhorse, "model": "gamma"}],
     )
-    # Subagents (inline consult_specialist) run on workhorse:8010 gamma
-    # (vLLM). `capacity` 3 leaves room for main hop 3, the reader and summaries,
-    # which share the model, and for pi_harness agents that also use it. :8020 is the HTTP-level fallback
-    # (capacity is a guess: vLLM's limit is not readable from /v1/models); the
-    # dispatcher keeps only the first role=fallback entry. The model is resolved
-    # per ENDPOINT URL (subagent.py::_model_for_url), not per domain.
+    # Subagents (inline consult_specialist): tool calls, so violet. The dispatcher keeps only the
+    # first role=fallback entry. The model is resolved per ENDPOINT URL (subagent.py::_model_for_url).
     subagent_llm_chain = _role_chain(
         "subagent",
         "OCTAVIUS_SUBAGENT_LLM_CHAIN",
         [
-            {"url": "http://workhorse:8010/v1/chat/completions", "model": "gamma", "role": "primary", "capacity": 3},
-            {"url": "http://lilripper:8020/v1/chat/completions", "model": "xray", "role": "fallback", "capacity": 2},
+            {"url": router, "model": "violet", "role": "primary", "capacity": 3},
+            {"url": "http://lilbuddy:8010/v1/chat/completions", "model": "gemma4-26b-a4b", "role": "fallback", "capacity": 2},
         ],
     )
-    # Vision-capable chain for turns carrying image content (image_input WS
-    # frames). Kept separate from llm_chain because that chain's third hop is
-    # chosen for availability, not modality: workhorse's gamma is
-    # text-only and must never be added here. Check architecture.input_modalities
-    # AND --ubatch-size (>= ~1152 for a gemma4v image) before adding a hop.
+    # Turns carrying image content (image_input WS frames) and the Reader's figure descriptions.
+    # Kept apart from llm_chain: only add a hop here that takes images.
     vision_llm_chain = _role_chain(
         "vision",
         "OCTAVIUS_VISION_LLM_CHAIN",
-        [
-            {"url": "http://lilbuddy:8010/v1/chat/completions", "model": "gemma4-26b-a4b"},
-            {"url": "http://lilripper:8020/v1/chat/completions", "model": "xray"},
-        ],
+        [{"url": router, "model": "xray"}, {"url": workhorse, "model": "gamma"}],
     )
     tts = TTSSettings(
-        url=_env_str("OCTAVIUS_TTS_URL", "http://lilripper:8881/v1/audio/speech"),
+        url=_env_str("OCTAVIUS_TTS_URL", f"{ROUTER_ORIGIN}/v1/audio/speech"),
         model=_env_str("OCTAVIUS_TTS_MODEL", "phonon-31m-en"),
         voice=_env_str("OCTAVIUS_TTS_VOICE", "Imogen"),
         agent_voice=_env_str("OCTAVIUS_TTS_AGENT_VOICE", "Delia"),
@@ -711,19 +711,17 @@ def load_settings() -> Settings:
     # The code-default failover applies only when models.json says nothing about
     # the reader. A file that lists a single reader entry means "no fallback".
     _reader_in_file = "reader" in _MODEL_ROLES
-    _reader_fb_url = None if _reader_in_file else "http://lilripper:8020/v1/chat/completions"
-    _reader_fb_model = None if _reader_in_file else "xray"
+    _reader_fb_url = None if _reader_in_file else workhorse
+    _reader_fb_model = None if _reader_in_file else "gamma"
     reader = ReaderSettings(
         directory=_env_str("OCTAVIUS_READER_DIR", "/home/dave/octavius-reader"),
-        llm_url=_role_single("reader", "url", "OCTAVIUS_READER_LLM_URL", "http://workhorse:8010/v1/chat/completions"),
-        # gamma on workhorse, the same model as that host's other consumers
-        # (subagent, summary, main hop 3). Verify the alias is live after rebuilds.
-        llm_model=_role_single("reader", "model", "OCTAVIUS_READER_LLM_MODEL", "gamma"),
+        llm_url=_role_single("reader", "url", "OCTAVIUS_READER_LLM_URL", router),
+        llm_model=_role_single("reader", "model", "OCTAVIUS_READER_LLM_MODEL", "xray"),
         # The reader is single-endpoint per call, but the role's second entry is
         # its failover target (reader_text.py tries it before giving up to
         # strip_latex). Generation params are NOT read from here: LLMChainClient.
         # complete() merges per-url params from the MAIN chain, and this url is
-        # also a main chain hop (:8020 is hop 2) — so a fallback attempt inherits whatever params
+        # also a main chain hop (both reader urls are) — so a fallback attempt inherits whatever params
         # that entry carries (none today).
         llm_fallback_url=_role_single("reader", "url", "OCTAVIUS_READER_LLM_FALLBACK_URL", _reader_fb_url, index=1),
         llm_fallback_model=_role_single("reader", "model", "OCTAVIUS_READER_LLM_FALLBACK_MODEL", _reader_fb_model, index=1),
@@ -754,40 +752,22 @@ def load_settings() -> Settings:
         tool_labels=_env_json("OCTAVIUS_TOOL_LABELS", DEFAULT_TOOL_LABELS),
         mcp_servers=_env_json("OCTAVIUS_MCP_SERVERS", DEFAULT_MCP_SERVERS),
         system_prompt=_env_str("OCTAVIUS_SYSTEM_PROMPT", DEFAULT_SYSTEM_PROMPT),
-        # workhorse gamma primary, lilripper:8020 xray fallback.
-        # Summaries fire at conversation END, long after Dave has moved on, so
-        # :8020 stays the fallback: a background job must not evict a model he
-        # loaded there by hand. SummaryClient carries a model PER URL and sends
-        # auth_headers, so the authed fallback is fine.
-        summary_url=_role_single("summary", "url", "OCTAVIUS_SUMMARY_URL", "http://workhorse:8010/v1/chat/completions"),
-        summary_fallback_url=_env_str("OCTAVIUS_SUMMARY_FALLBACK_URL", "http://lilripper:8020/v1/chat/completions"),
-        summary_model=_role_single("summary", "model", "OCTAVIUS_SUMMARY_MODEL", "gamma"),
+        # SummaryClient carries a model PER URL.
+        summary_url=_role_single("summary", "url", "OCTAVIUS_SUMMARY_URL", router),
+        summary_fallback_url=_env_str("OCTAVIUS_SUMMARY_FALLBACK_URL", workhorse),
+        summary_model=_role_single("summary", "model", "OCTAVIUS_SUMMARY_MODEL", "xray"),
         # The two endpoints do not share an alias; the fallback needs its own
         # model or it 400s.
-        summary_fallback_model=_env_str("OCTAVIUS_SUMMARY_FALLBACK_MODEL", "xray"),
+        summary_fallback_model=_env_str("OCTAVIUS_SUMMARY_FALLBACK_MODEL", "gamma"),
         summary_timeout=_env_int("OCTAVIUS_SUMMARY_TIMEOUT", 60),
-        # lilbuddy is primary as of 2026-08-12. It was demoted on 2026-08-10 for
-        # being unreachable (a tailscale fault, since fixed) — and because a dead
-        # host drops packets rather than refusing them, every embed burned the
-        # full connect timeout on it before failing over. That is no longer a
-        # reason to keep it second: the connect-timeout fix plus the per-endpoint
-        # breaker in EmbeddingClient cap a dead primary at two failures and then
-        # 300 s of nothing. So order is now purely about speed, and measured on a
-        # realistic ~1800-char payload lilbuddy wins ~3x (0.11 s vs 0.30 s, plus
-        # workhorse pays a ~2.7 s cold start after an idle period).
+        # The router's `embed` is bge-m3 on lilbuddy, then on workhorse. The direct second entry is
+        # for the router being down. A dead host costs two failures, then 300 s of nothing
+        # (EmbeddingClient's breaker).
         embedding_chain=_env_json(
             "OCTAVIUS_EMBEDDING_CHAIN",
             [
-                {
-                    "url": "http://lilbuddy:8020/v1/embeddings",
-                    "model": "bge-m3",
-                    "schema": "openai",
-                },
-                {
-                    "url": "http://workhorse:11434/api/embeddings",
-                    "model": "bge-m3",
-                    "schema": "ollama",
-                },
+                {"url": f"{ROUTER_ORIGIN}/v1/embeddings", "model": "embed", "schema": "openai"},
+                {"url": "http://lilbuddy:8020/v1/embeddings", "model": "bge-m3", "schema": "openai"},
             ],
         ),
         embedding_timeout=_env_int("OCTAVIUS_EMBEDDING_TIMEOUT", 5),
@@ -814,7 +794,7 @@ def load_settings() -> Settings:
             pi_bin=_env_str("OCTAVIUS_PI_BIN", os.path.expanduser("~/.local/bin/pi")),
             path_prepend=_env_str("OCTAVIUS_PI_PATH", ""),
             # Passed to the launcher as PI_OCTAVIUS_MODEL; also what history records.
-            model=_env_str("OCTAVIUS_PI_MODEL", "lb-unified/gemma4-26b-a4b"),
+            model=_env_str("OCTAVIUS_PI_MODEL", "router/violet"),
             # Hours, not minutes: a reaped process loses its warm session and the
             # next turn reseeds from history (see "What /warm can and cannot warm").
             idle_reap_s=_env_float("OCTAVIUS_PI_IDLE_REAP_S", 4 * 3600),
@@ -830,7 +810,7 @@ def load_settings() -> Settings:
             warm_retry_s=_env_float("OCTAVIUS_PI_WARM_RETRY_S", 60.0),
             fallback_models=tuple(
                 m.strip() for m in os.getenv(
-                    "OCTAVIUS_PI_FALLBACK_MODELS", "lrv-p01/xray,wh-vllm/gamma",
+                    "OCTAVIUS_PI_FALLBACK_MODELS", ",".join(DEFAULT_PI_FALLBACK_MODELS),
                 ).split(",") if m.strip()
             ),
             failover_cooldown_s=_env_float("OCTAVIUS_PI_FAILOVER_COOLDOWN_S", 300.0),

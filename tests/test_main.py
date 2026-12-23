@@ -179,7 +179,7 @@ class MainTests(unittest.TestCase):
         self.assertIn("mcp", body)
         self.assertEqual(body["mcp"]["connected_servers"], 2)
         self.assertIn("llm_chain", body)
-        self.assertEqual(body["llm_chain"]["configured_endpoints"], 3)
+        self.assertEqual(body["llm_chain"]["configured_endpoints"], 2)
         # Embedding chain is reported so a tripped embedder is visible without
         # grepping journalctl. It deliberately does NOT feed `degraded`: search
         # falls back to keyword matching, so Octavius still answers.
@@ -189,7 +189,7 @@ class MainTests(unittest.TestCase):
         self.assertFalse(embedding["all_tripped"])
         self.assertEqual(
             [e["url"] for e in embedding["endpoints"]],
-            ["http://lilbuddy:8020/v1/embeddings", "http://workhorse:11434/api/embeddings"],
+            ["http://lilripper:8088/v1/embeddings", "http://lilbuddy:8020/v1/embeddings"],
         )
         self.assertFalse(embedding["endpoints"][0]["tripped"])
 
@@ -221,7 +221,7 @@ class MainTests(unittest.TestCase):
                 data = client.get("/api/chat-models").json()
         self.assertEqual(data["default"], "auto")
         self.assertEqual(data["models"][0], {"id": "auto", "label": "Auto"})
-        self.assertIn("xray", [m["id"] for m in data["models"]])
+        self.assertIn("violet", [m["id"] for m in data["models"]])
         self.assertIsInstance(data["enabled"], bool)
 
     def test_ui_pages_carry_content_security_policy(self):

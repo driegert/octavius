@@ -18,6 +18,8 @@ Read this when changing env config, rotating the lilripper token, or when a chai
 
 ## LLM endpoint auth
 
+**Since 2026-12-22 every primary uses the model router, `lilripper:8088`, with `MODEL_ROUTER_KEY`** (this machine's key: `~/.config/model-router.env`, an `EnvironmentFile` in the drop-in `model-router.conf`; `settings.ROUTER_ORIGIN`). By hand, source that file as well. What follows is about lilripper's own model ports, which no default uses now.
+
 Only the two lilripper ports (`:8010`, `:8020`) are behind auth. Two env vars feed `settings.llm_api_keys`, which `service_clients.auth_headers()` resolves **by URL** for every `LLMChainClient` request path (`stream_chat`, `complete`, `complete_with_tools`); `SummaryClient` attaches them too.
 
 - **`OCTAVIUS_LR_API_KEY`** (preferred; `LR` = lilripper) — a bare token applied to **both** lilripper ports. It is the value that rotates, so it **wins** over the JSON map; the name is stable across rotations. A blank/whitespace value is ignored rather than sending `Bearer ` (tested).

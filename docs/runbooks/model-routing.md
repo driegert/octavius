@@ -17,17 +17,22 @@ Every LLM role — `main`, `subagent`, `vision`, `reader`, `summary` — is rout
   The caller's payload wins on conflict; `model` is always the endpoint's. A non-dict `params` logs a warning and is ignored (bad routing must degrade, never take a voice turn down).
 - `scripts/octavius-models show | check | apply`. `check` probes every endpoint (reachable? alias present? authed?) and exits nonzero on any failure; `apply` = check, then daemon-reload + restart + confirm `/health`. It exists because a vanished alias (hard 400) and a rotated token (401) both look like ordinary failovers. Backup before the 2026-10-31 edit: `~/.config/octavius/models.json.bak-2026-10-31-pre-workhorse`.
 
-## Current routing (as of 2026-10-31, verified against the live file 2026-11-24)
+## Current routing (since 2026-12-22, through the model router)
 
-| role | primary | fallback(s) |
+| role | primary: `lilripper:8088` (router) | fallback: direct, open |
 |---|---|---|
-| main | `lilbuddy:8010` `gemma4-26b-a4b` | `lilripper:8020` `xray` → `workhorse:8010` `gamma` |
-| subagent | `workhorse:8010` `gamma`, `capacity: 3` | `lilripper:8020` `xray`, `capacity: 2` |
-| vision | `lilbuddy:8010` `gemma4-26b-a4b` | `lilripper:8020` `xray` |
-| reader | `workhorse:8010` `gamma` | `lilripper:8020` `xray` |
-| summary | `workhorse:8010` `gamma` | `lilripper:8020` `xray` |
+| main, vision, reader, summary | `xray` (Gemma4-26B on lilbuddy) | `workhorse:8010` `gamma` |
+| subagent | `violet` (Inkling2-mini), `capacity: 3` | `lilbuddy:8010` `gemma4-26b-a4b`, `capacity: 2` |
+| embeddings | `embed` (bge-m3, lilbuddy then workhorse) | `lilbuddy:8020` `bge-m3` |
+| TTS | `/v1/audio/speech` (Phonon) | none |
 
-All URLs are `/v1/chat/completions`. Why it looks like this:
+- Key: `MODEL_ROUTER_KEY` from `~/.config/model-router.env`, through the drop-in `octavius.service.d/model-router.conf`. `settings._llm_api_keys` sends it to `lilripper:8088` only.
+- The fallbacks avoid the router and the primary's machine, so a role survives either being down.
+- **One url per chain:** endpoints are told apart by url alone, so two router models in one chain would be taken for one.
+- `xray` where thinking is off: Inkling ignores `enable_thinking: false` and still thinks a little (measured 2026-12-22).
+- `workhorse:8010` serves Inkling2-mini since 2026-12-22 and takes images; it still answers to `gamma`. If it goes back to the text-only 12B, remove it from `vision`.
+
+History and reasons, from before the router (names meant other models then):
 
 - **2026-10-28:** `lilripper:8010` now serves only `glm-5.3-flash`, so Octavius no longer uses it. Interactive roles went to lilbuddy's 26B; non-interactive to the 12B; `:8020` became every role's fallback.
 - **2026-10-31:** triplestuffed stopped serving `gemma4-12b` (its router 502'd and four roles were silently failing over), so they moved to workhorse.

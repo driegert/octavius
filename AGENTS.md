@@ -26,7 +26,7 @@ scripts/octavius-models apply              # check, then daemon-reload + restart
   ```
 
   The same `set -a; source ...; set +a` line is what `scripts/octavius-models check` needs in a shell, so it sees the lilripper key.
-- Service config: `~/.config/octavius/env` (non-secret, plain `KEY=value` lines read by `EnvironmentFile=` in the `octavius.service.d/env.conf` drop-in) and `~/.config/octavius/models.json` (LLM routing). The lilripper token lives only in `~/.config/secrets.env`. After editing: `systemctl --user daemon-reload && systemctl --user restart octavius`.
+- Service config: `~/.config/octavius/env` (non-secret, plain `KEY=value` lines read by `EnvironmentFile=` in the `octavius.service.d/env.conf` drop-in) and `~/.config/octavius/models.json` (LLM routing). The model router's key comes from `~/.config/model-router.env`. After editing: `systemctl --user daemon-reload && systemctl --user restart octavius`.
 
 ## Validation
 
@@ -44,17 +44,17 @@ Browser / Android / Matrix sidecar ──/ws──> FastAPI (main.py)
                                               │  websocket_session.py + ws_* mixins
                                               ├─ STT: faster-whisper (127.0.0.1:8502) + Silero VAD
                                               ├─ turn brain, per turn:
-                                              │    pi (live; OCTAVIUS_BRAIN=pi, code default native): `pi --mode rpc` per conversation, primary xray on lilripper:8020,
+                                              │    pi (live; OCTAVIUS_BRAIN=pi, code default native): `pi --mode rpc` per conversation, primary router/violet (Inkling2-mini),
                                               │        tools via pi_harness + Octavius's own tools on 127.0.0.1:8032
                                               │    native (agent.py): streaming loop, ~20 core tools
                                               │        ├─ direct: web search/read, vault, papers, reader, PDF, download, memory, history
                                               │        └─ consult_specialist(domain, task) → subagent.py, inline, scoped tools
                                               │             email (+calendar) · research (openalex) · tasks (vikunja)
-                                              ├─ TTS: Phonon (lilripper:8881), sentence-streamed
+                                              ├─ TTS: Phonon (model router), sentence-streamed
                                               └─ SQLite history DB (indexed out-of-process by hybrid-corpus)
 ```
 
-- LLM roles (`main`, `subagent`, `vision`, `reader`, `summary`) are routed by `models.json`; every role falls back to `lilripper:8020`. Image turns use the separate vision chain and stay native.
+- LLM roles (`main`, `subagent`, `vision`, `reader`, `summary`) are routed by `models.json`; primaries go through the model router (`lilripper:8088`), fallbacks are direct servers on another machine. Image turns use the separate vision chain and stay native.
 - The native agent buffers sentences during tool rounds and speaks once tool use is done; rounds cap at 7, tool results truncate at 4000 chars, history trims at 40 messages. Reply style is per channel (voice: short, spoken; text: light markdown). Replies show LaTeX on screen and are spoken as words.
 - Each `/ws` connection has its own `Conversation`; a reconnect (`restore_session`) continues the same history record.
 - Async delegation (`delegate_task` etc., "Agents at Work" badge) is built but unexposed, reserved for a future `deep_research` domain.
@@ -96,11 +96,11 @@ Tests: `tests/test_<module>.py` per subsystem; WebSocket behaviour in `tests/tes
 - **Nothing loads a `.env` file.** `settings.py` reads `os.environ`; `.env.example` is reference only. Config reaches the service through the systemd drop-in. → `config-and-secrets.md`
 - **`secrets.env` uses `export` lines, which systemd's `EnvironmentFile` silently ignores**, so the unit sources it in a subshell. Don't "simplify" that into an `EnvironmentFile`. → `config-and-secrets.md`
 - **The live DB is `/media/extra_stuff/octavius/octavius_history.db`** (`OCTAVIUS_DB_PATH` in the unit), not the stale repo copy. → `history-and-search.md`
-- **The live brain is pi, and `octavius-models check` does not cover it.** pi's hops are `OCTAVIUS_PI_MODEL` / `OCTAVIUS_PI_FALLBACK_MODELS` (pi_harness models.json), its lilripper key is `PI_AGENT_LR_API_KEY`, and `OCTAVIUS_PI_PATH` must point at nvm's Node 24 (system Node 18 cannot run pi; a stale path fails every pi start). `/health` → `pi_brain` shows its state. → `pi-brain.md`
+- **The live brain is pi, and `octavius-models check` does not cover it.** pi's hops are `OCTAVIUS_PI_MODEL` / `OCTAVIUS_PI_FALLBACK_MODELS` (pi_harness models.json), its router key is `MODEL_ROUTER_KEY`, and `OCTAVIUS_PI_PATH` must point at nvm's Node 24 (system Node 18 cannot run pi; a stale path fails every pi start). `/health` → `pi_brain` shows its state. → `pi-brain.md`
 - **Run `scripts/octavius-models check` before blaming the app** (native chains, vision, reader, summary, subagents). A rotated token (401) and a vanished alias (400) both look like ordinary failovers; `/health`'s `endpoints_rejecting_credentials` and per-endpoint `last_error_kind` say which. → `config-and-secrets.md`
 - **Model catalogs and modalities churn.** Re-curl `/v1/models` (llama.cpp routers expose launch args there) before trusting an alias, `--parallel`, or image support. → `model-routing.md`
 - **`max_tokens` on a thinking model must budget for reasoning**, or it returns `finish_reason: length` with empty content. gemma4 puts reasoning in `reasoning_content`. → `model-routing.md`
-- **`lilripper:8020` is never a primary in `models.json`** (Dave loads models there by hand); pi's hops are separate, and there it is the primary (`lrv-p01/xray`, Inkling2-mini), with `lb-gufo/xray` (lilbuddy:8030, Qwen4) as first fallback. The `OCTAVIUS_LR_API_KEY` header must reach only lilripper (other hosts share port 8010). → `model-routing.md`, `config-and-secrets.md`
+- **Name each url once per chain in `models.json`**: endpoints are told apart by url, so two router models in one chain would be taken for one. `MODEL_ROUTER_KEY` must reach only `lilripper:8088`. → `model-routing.md`, `config-and-secrets.md`
 - **Treat an unreachable MCP server as fatal at startup.** `connect_all()` catches connect errors and marks the server `connect_failed` in `/health` → `mcp.servers`, yet a web-search URL pointing at an unconfigured port crash-looped the service on 2026-08-26, so loopback MCP units must be up first. The other startup blocker is `assert_history_serveable`: `OCTAVIUS_DB_PATH` must match sites.toml's `[corpora.history] database` and the search sidecars must exist (see the startup log). → `mcp-servers.md`, `history-and-search.md`
 - **CSP: no inline `<script>`, `on*=` handlers, `style="..."`, `eval`, or `javascript:` URLs**; third-party JS is vendored; KaTeX via `katex.render`, never `renderToString`. → `frontend.md`
 - **Android depends on STT/VAD/`audio_done` semantics**: pure silence never auto-stops, an empty transcription sends no `audio_done`, and every other turn path must end with one. Change them only together with `../octavius-android`. → `voice-and-websocket.md`
