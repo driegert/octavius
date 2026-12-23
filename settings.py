@@ -673,16 +673,16 @@ def load_settings() -> Settings:
     # router falls over to workhorse by itself). `gamma` on workhorse:8010 is whatever Dave serves
     # there; Inkling2-mini since 2026-12-22.
     #
-    # xray, not violet, wherever thinking is off: Inkling ignores `enable_thinking: false` and
-    # still thinks a little, Gemma does not (measured 2026-12-22).
+    # violet for every role (Dave, 2026-12-22). Inkling ignores `enable_thinking: false` and still
+    # thinks, so reader math also sends `reasoning_effort` (reader_text.py).
     router = f"{ROUTER_ORIGIN}/v1/chat/completions"
     workhorse = "http://workhorse:8010/v1/chat/completions"
     llm_chain = _role_chain(
         "main",
         "OCTAVIUS_LLM_CHAIN",
-        [{"url": router, "model": "xray"}, {"url": workhorse, "model": "gamma"}],
+        [{"url": router, "model": "violet"}, {"url": workhorse, "model": "gamma"}],
     )
-    # Subagents (inline consult_specialist): tool calls, so violet. The dispatcher keeps only the
+    # Subagents (inline consult_specialist). The dispatcher keeps only the
     # first role=fallback entry. The model is resolved per ENDPOINT URL (subagent.py::_model_for_url).
     subagent_llm_chain = _role_chain(
         "subagent",
@@ -697,7 +697,7 @@ def load_settings() -> Settings:
     vision_llm_chain = _role_chain(
         "vision",
         "OCTAVIUS_VISION_LLM_CHAIN",
-        [{"url": router, "model": "xray"}, {"url": workhorse, "model": "gamma"}],
+        [{"url": router, "model": "violet"}, {"url": workhorse, "model": "gamma"}],
     )
     tts = TTSSettings(
         url=_env_str("OCTAVIUS_TTS_URL", f"{ROUTER_ORIGIN}/v1/audio/speech"),
@@ -716,7 +716,7 @@ def load_settings() -> Settings:
     reader = ReaderSettings(
         directory=_env_str("OCTAVIUS_READER_DIR", "/home/dave/octavius-reader"),
         llm_url=_role_single("reader", "url", "OCTAVIUS_READER_LLM_URL", router),
-        llm_model=_role_single("reader", "model", "OCTAVIUS_READER_LLM_MODEL", "xray"),
+        llm_model=_role_single("reader", "model", "OCTAVIUS_READER_LLM_MODEL", "violet"),
         # The reader is single-endpoint per call, but the role's second entry is
         # its failover target (reader_text.py tries it before giving up to
         # strip_latex). Generation params are NOT read from here: LLMChainClient.
@@ -755,7 +755,7 @@ def load_settings() -> Settings:
         # SummaryClient carries a model PER URL.
         summary_url=_role_single("summary", "url", "OCTAVIUS_SUMMARY_URL", router),
         summary_fallback_url=_env_str("OCTAVIUS_SUMMARY_FALLBACK_URL", workhorse),
-        summary_model=_role_single("summary", "model", "OCTAVIUS_SUMMARY_MODEL", "xray"),
+        summary_model=_role_single("summary", "model", "OCTAVIUS_SUMMARY_MODEL", "violet"),
         # The two endpoints do not share an alias; the fallback needs its own
         # model or it 400s.
         summary_fallback_model=_env_str("OCTAVIUS_SUMMARY_FALLBACK_MODEL", "gamma"),

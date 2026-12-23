@@ -61,7 +61,7 @@ class ModelsFileTests(unittest.TestCase):
     def test_absent_file_falls_back_to_code_defaults(self):
         _, st = self._load()
         self.assertEqual(st.llm_chain[0]["url"], "http://lilripper:8088/v1/chat/completions")
-        self.assertEqual(st.llm_chain[0]["model"], "xray")
+        self.assertEqual(st.llm_chain[0]["model"], "violet")
 
     def test_code_defaults_match_live_routing(self):
         """With no models.json the code defaults must be today's live routing."""
@@ -69,7 +69,7 @@ class ModelsFileTests(unittest.TestCase):
         router = "http://lilripper:8088/v1/chat/completions"
         wh = "http://workhorse:8010/v1/chat/completions"
         lb = "http://lilbuddy:8010/v1/chat/completions"
-        pair = [(router, "xray"), (wh, "gamma")]
+        pair = [(router, "violet"), (wh, "gamma")]
         self.assertEqual([(e["url"], e["model"]) for e in st.llm_chain], pair)
         self.assertEqual([(e["url"], e["model"]) for e in st.vision_llm_chain], pair)
         self.assertEqual(

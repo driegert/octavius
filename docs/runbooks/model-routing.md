@@ -21,7 +21,7 @@ Every LLM role — `main`, `subagent`, `vision`, `reader`, `summary` — is rout
 
 | role | primary: `lilripper:8088` (router) | fallback: direct, open |
 |---|---|---|
-| main, vision, reader, summary | `xray` (Gemma4-26B on lilbuddy) | `workhorse:8010` `gamma` |
+| main, vision, reader, summary | `violet` (Inkling2-mini on lilripper) | `workhorse:8010` `gamma` |
 | subagent | `violet` (Inkling2-mini), `capacity: 3` | `lilbuddy:8010` `gemma4-26b-a4b`, `capacity: 2` |
 | embeddings | `embed` (bge-m3, lilbuddy then workhorse) | `lilbuddy:8020` `bge-m3` |
 | TTS | `/v1/audio/speech` (Phonon) | none |
@@ -29,7 +29,7 @@ Every LLM role — `main`, `subagent`, `vision`, `reader`, `summary` — is rout
 - Key: `MODEL_ROUTER_KEY` from `~/.config/model-router.env`, through the drop-in `octavius.service.d/model-router.conf`. `settings._llm_api_keys` sends it to `lilripper:8088` only.
 - The fallbacks avoid the router and the primary's machine, so a role survives either being down.
 - **One url per chain:** endpoints are told apart by url alone, so two router models in one chain would be taken for one.
-- `xray` where thinking is off: Inkling ignores `enable_thinking: false` and still thinks a little (measured 2026-12-22).
+- `violet` for every role (Dave, 2026-12-22; main, vision, reader and summary were on `xray` for a few hours). Inkling ignores `enable_thinking: false` and still thinks. Summaries, tags and image turns stay quick (1-2 s), but reader math took 8-39 s a passage and 1 of 12 came back empty at `max_tokens`, so `_llm_convert_math` also sends `reasoning_effort: minimal` (4-15 s, 0 of 16 empty; `xray` took 1-3 s but dropped the sum over tapers from the multitaper formula every time).
 - `workhorse:8010` serves Inkling2-mini since 2026-12-22 and takes images; it still answers to `gamma`. If it goes back to the text-only 12B, remove it from `vision`.
 
 History and reasons, from before the router (names meant other models then):

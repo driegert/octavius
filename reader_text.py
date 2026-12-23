@@ -283,6 +283,9 @@ async def _llm_convert_math(_client: httpx.AsyncClient, text: str) -> str:
             # 8192 tokens thinking and returned no content (53 s, then the fallback) where
             # it answers correctly in under a second without (measured 2026-10-31).
             "chat_template_kwargs": {"enable_thinking": False},
+            # violet (Inkling2-mini) ignores that switch. Without this it took 8-39 s a passage and
+            # 1 of 12 hit max_tokens with no content; with it 4-15 s, 0 of 16 (2026-12-22).
+            "reasoning_effort": "minimal",
             # Still room for a model that ignores the switch and thinks anyway; 2048 could
             # truncate mid-think, leaving an UNCLOSED think block that THINK_RE can't strip.
             "max_tokens": 8192,
