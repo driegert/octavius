@@ -28,15 +28,16 @@ pi_harness `octavius-warm.ts`, RPC prompt `/warm`. `stt_start`, a `typing_start`
 
 Octavius-driven over RPC (`set_model`); pi's own auto-retry is off.
 
-- Hops: `OCTAVIUS_PI_MODEL`, then `OCTAVIUS_PI_FALLBACK_MODELS`. Since 2026-12-22 (code defaults and `~/.config/octavius/env`): `router/violet` (Inkling2-mini) → `router/uv` (Qwen4) → `lb-unified/gemma4-26b-a4b` → `wh-vllm/gamma`. The last two do not use the model router, so pi answers with it down.
+- Hops: `OCTAVIUS_PI_MODEL`, then `OCTAVIUS_PI_FALLBACK_MODELS`. Since 2026-12-29 (code defaults and `~/.config/octavius/env`): `router/uv` (Inkling2-mini) → `lb-gufo/qwen4-35b-a3b` → `wh-vllm/glimmer` (Muse). The last two do not use the model router, so pi answers with it down.
 - A turn moves on a provider error (5xx, 401, 400/404, refused connect) or when the model is silent for `OCTAVIUS_PI_FIRST_OUTPUT_TIMEOUT_S` (60, before first output) or `OCTAVIUS_PI_SILENCE_TIMEOUT_S` (30, after; thinking counts, tool runs do not). It resumes in the same pi session with a short note; a tool that already ran is not re-run.
 - A context overflow moves that turn alone to a bigger-window hop (`OCTAVIUS_PI_MODEL_CONTEXTS`), never touching the shared hop.
 - One shared current hop (`FailoverState`): new processes start on it, live ones `set_model` before their turn, and `OCTAVIUS_PI_FAILOVER_COOLDOWN_S` (300) later the next turn tries the primary again. Each failover logs at WARNING; `/health` → `pi_brain.failover`.
-- pi's key for the router is `MODEL_ROUTER_KEY` (pi_harness models.json, provider `router`), from the service drop-in `model-router.conf`. Without it both router hops 401.
+- pi's key for the router is `MODEL_ROUTER_KEY` (pi_harness models.json, provider `router`), from the service drop-in `model-router.conf`. Without it every `router/` model 401s.
 
 ## Model menus
 
 - **Agent menu** (since 2026-11-02): `GET /api/chat-models` → `{models:[{id,label}], default, enabled}`; client `chat_model {model}` (unknown → default) → server `chat_model {model, label, models, default, enabled}`. The choice belongs to the **connection**: `_apply_chat_model` re-applies it (`PiProcessManager.prefer`, keyed by conversation id) after reset, load, restore and before every pi turn, and skips Reader chats. A client that sends `chat_model` also gets `answered_by {model, label}` before each pi reply. Menu: `PiBrainSettings.chat_models` (`OCTAVIUS_PI_CHAT_MODELS`, same shape as the Reader menu); first entry `auto` (`model: null`) is the shared failover chain with thinking on (not the Reader menu's thinking-off 12B, because Dave reverted thinking-off on the agent over answer quality). Web `/` UI detail: [frontend.md](frontend.md).
+- **Menu ids name the model, not the router tier** (`inkling`, `qwen4`, `muse`, `jade`), because clients remember them and tiers move. Never reuse a retired id (`violet`, `uv`, `xray`, `gemma4-26b`): a remembered one falls back to the default.
 - **Reader menu** (`OCTAVIUS_PI_READER_MODELS`): see [reader.md](reader.md). `PiProcessManager.prefer` makes a conversation try its chosen model first (hop index `PREFERRED`); a failure there moves the turn to the shared chain without counting against the shared hop. `set_thinking_level` switches thinking per attempt and restores the process's starting level (read via `get_state`) for shared hops. The model that answered (`state.pi_hop`) is what history records (`pi:<model>`).
 
 ## Octavius's own tools for pi (`pi_tools_server.py`)

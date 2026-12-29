@@ -60,15 +60,18 @@ def roles(st) -> dict[str, list[dict]]:
     }
 
 
-def catalog(base: str, key: str | None) -> tuple[set[str] | None, str]:
-    """Model ids a router advertises, or (None, reason) if it cannot be read."""
+def catalog(base: str, key: str | None) -> tuple[dict[str, str | None] | None, str]:
+    """{model id: the model really behind it, if the server says}, or (None, reason).
+
+    The model router reports `served_model`; the direct servers report nothing useful.
+    Tier names move between models (violet was Inkling, then Muse), so `check` prints it."""
     req = urllib.request.Request(f"{base}/v1/models")
     if key:
         req.add_header("Authorization", f"Bearer {key}")
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:
             data = json.load(resp)
-        return {m["id"] for m in data.get("data", [])}, "ok"
+        return {m["id"]: m.get("served_model") for m in data.get("data", [])}, "ok"
     except urllib.error.HTTPError as exc:
         return None, f"HTTP {exc.code}" + (" (no key sent)" if not key else " (key rejected)")
     except Exception as exc:  # noqa: BLE001 - a down host is a normal result here
@@ -94,7 +97,7 @@ def cmd_show(st) -> int:
 
 def cmd_check(st) -> int:
     keys = st.llm_api_keys
-    seen: dict[str, tuple[set[str] | None, str]] = {}
+    seen: dict[str, tuple[dict[str, str | None] | None, str]] = {}
     failures = 0
     for role, entries in roles(st).items():
         print(f"{role}:")
@@ -117,7 +120,9 @@ def cmd_check(st) -> int:
             else:
                 params = e.get("params")
                 extra = f"  {DIM}params={json.dumps(params)}{RESET}" if params else ""
-                print(f"  {GREEN}ok{RESET}   {url}  {DIM}({authed}){RESET}  {model}{extra}")
+                behind = models[model]
+                serves = f"  {DIM}serves {behind}{RESET}" if behind and behind != model else ""
+                print(f"  {GREEN}ok{RESET}   {url}  {DIM}({authed}){RESET}  {model}{serves}{extra}")
         print()
     if failures:
         print(f"{RED}{failures} endpoint(s) failed.{RESET} Fix routing before restarting.")

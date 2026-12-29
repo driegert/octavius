@@ -295,10 +295,10 @@ class DocChatOpenTests(unittest.TestCase):
                 request_warm=lambda *a, **k: None, discard=mock.AsyncMock())
             await h.handle_doc_chat_open({"doc_id": self.doc_id, "model": "no-such-model"})
             opened = self._last(h, "doc_chat_opened")
-            self.assertEqual([m["id"] for m in opened["models"]], ["violet", "qwen4", "jade", "gemma4-26b"])
-            self.assertEqual(opened["model"], "violet")  # unknown: the default
+            self.assertEqual([m["id"] for m in opened["models"]], ["inkling", "qwen4", "muse", "jade"])
+            self.assertEqual(opened["model"], "inkling")  # unknown: the default
             conv = opened["conversation_id"]
-            self.assertEqual(prefs[-1], (conv, "router/violet", "off"))
+            self.assertEqual(prefs[-1], (conv, "router/uv", "off"))
             await h.handle_doc_chat_model({"model": "jade"})
             self.assertEqual(self._last(h, "doc_chat_model")["model"], "jade")
             self.assertEqual(prefs[-1], (conv, "router/jade", None))

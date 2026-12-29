@@ -60,6 +60,24 @@ class MathConversionTests(unittest.IsolatedAsyncioTestCase):
             ],
         )
 
+    async def test_thinking_is_asked_for_in_each_servers_terms(self):
+        """Both controls together: 400 from a direct Qwen4 (the reader then had no working
+        fallback), and "none" instead of "minimal" from the router."""
+        sent = {}
+
+        async def complete(payload, urls=None):
+            sent[urls[0]] = (payload.get("reasoning_effort"), payload.get("chat_template_kwargs"))
+            return None
+
+        router = f"{reader_text.ROUTER_ORIGIN}/v1/chat/completions"
+        direct = "http://fallback:2/v1/chat/completions"
+        fake = SimpleNamespace(reader=SimpleNamespace(
+            llm_url=router, llm_model="uv", llm_fallback_url=direct, llm_fallback_model="m"))
+        with patch.object(reader_text, "llm_client") as client, patch.object(reader_text, "settings", fake):
+            client.complete = complete
+            await reader_text._llm_convert_math(None, "$x^2$")
+        self.assertEqual(sent, {router: ("minimal", None), direct: (None, {"enable_thinking": False})})
+
     async def test_strip_latex_when_every_endpoint_fails(self):
         async def complete(payload, urls=None):
             return None

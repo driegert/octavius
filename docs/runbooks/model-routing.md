@@ -6,7 +6,7 @@ Read this before touching `models.json`, adding or moving an LLM endpoint, chang
 
 Every LLM role — `main`, `subagent`, `vision`, `reader`, `summary` — is routed from `~/.config/octavius/models.json` (`OCTAVIUS_MODELS_FILE` to relocate), shaped `{"roles": {"<role>": [entries]}}`. It is the only file the app loads and holds no secrets.
 
-- Precedence: **code defaults < `models.json` < environment** (`OCTAVIUS_LLM_CHAIN`, `OCTAVIUS_SUBAGENT_LLM_CHAIN`, `OCTAVIUS_VISION_LLM_CHAIN`, …). A role absent from the file keeps its code default. The code defaults in `settings.py` and `.env.example` match the live file (updated 2026-10-30), so a missing file routes the same; `scripts/octavius-models show` says which file loaded.
+- Precedence: **code defaults < `models.json` < environment** (`OCTAVIUS_LLM_CHAIN`, `OCTAVIUS_SUBAGENT_LLM_CHAIN`, `OCTAVIUS_VISION_LLM_CHAIN`, …). A role absent from the file keeps its code default. The code defaults in `settings.py` and `.env.example` match the live file (updated 2026-12-29), so a missing file routes the same; `scripts/octavius-models show` says which file loaded.
 - Malformed JSON **raises**, and so does a chain role (`main`, `subagent`, `vision`) with an empty list or an entry lacking `url` — restarting onto routing nobody asked for is the failure the file exists to prevent. The single-endpoint roles (`reader`, `summary`, via `_role_single`) are looser: a missing or empty field or entry falls back to the code default for that field.
 - Entry: `{url, model, params?}`, plus `role`/`capacity` for subagent entries. **`params` merges into the request body** — the only way to reach knobs the agent path never builds:
   ```json
@@ -17,20 +17,25 @@ Every LLM role — `main`, `subagent`, `vision`, `reader`, `summary` — is rout
   The caller's payload wins on conflict; `model` is always the endpoint's. A non-dict `params` logs a warning and is ignored (bad routing must degrade, never take a voice turn down).
 - `scripts/octavius-models show | check | apply`. `check` probes every endpoint (reachable? alias present? authed?) and exits nonzero on any failure; `apply` = check, then daemon-reload + restart + confirm `/health`. It exists because a vanished alias (hard 400) and a rotated token (401) both look like ordinary failovers. Backup before the 2026-10-31 edit: `~/.config/octavius/models.json.bak-2026-10-31-pre-workhorse`.
 
-## Current routing (since 2026-12-22, through the model router)
+## Current routing (since 2026-12-29, through the model router)
 
-| role | primary: `lilripper:8088` (router) | fallback: direct, open |
+| role | primary: `lilripper:8088` (router) | fallbacks: direct, open |
 |---|---|---|
-| main, vision, reader, summary | `violet` (Inkling2-mini on lilripper) | `workhorse:8010` `gamma` |
-| subagent | `violet` (Inkling2-mini), `capacity: 3` | `lilbuddy:8010` `gemma4-26b-a4b`, `capacity: 2` |
+| main, vision | `uv` (Inkling2-mini, lilripper) | `lilbuddy:8030` `qwen4-35b-a3b`, then `workhorse:8010` `muse-glimmer-1.5-30b` |
+| reader (math, tables) | `violet` (Muse-Glimmer-1.5, workhorse) | `lilbuddy:8030` `qwen4-35b-a3b` |
+| summary | `uv` | `lilbuddy:8030` `qwen4-35b-a3b` |
+| subagent | `uv`, `capacity: 3` | `lilbuddy:8030` `qwen4-35b-a3b`, `capacity: 2` |
 | embeddings | `embed` (bge-m3, lilbuddy then workhorse) | `lilbuddy:8020` `bge-m3` |
 | TTS | `/v1/audio/speech` (Phonon) | none |
 
+- **The router's tier names move between models.** `violet` was Inkling until 2026-12-24/29 and is now Muse-Glimmer-1.5; `uv` was Qwen4, then Muse, now Inkling; `xray` was Gemma4-26B, now Qwen4. Octavius kept asking for `violet` and got Muse, with every check green. `scripts/octavius-models check` now prints `serves <model>` for router names: read it. Tiers are defined in `~/git_repos/model-router/config.toml` (reasons in its `DECISIONS.md`).
+- **Ask direct servers for the plain model id, never an alias.** lilbuddy dropped `xray` and `gamma` on 2026-12-29 and workhorse's `gamma` serves Muse. (pi's `wh-vllm/glimmer` is still an alias, from pi_harness `models.json`: workhorse must keep it, or the pi entry must change first.)
 - Key: `MODEL_ROUTER_KEY` from `~/.config/model-router.env`, through the drop-in `octavius.service.d/model-router.conf`. `settings._llm_api_keys` sends it to `lilripper:8088` only.
-- The fallbacks avoid the router and the primary's machine, so a role survives either being down.
+- The fallbacks avoid the router and the primary's machine, so a role survives either being down; main and vision span three machines.
 - **One url per chain:** endpoints are told apart by url alone, so two router models in one chain would be taken for one.
-- `violet` for every role (Dave, 2026-12-22; main, vision, reader and summary were on `xray` for a few hours). Inkling ignores `enable_thinking: false` and still thinks. Summaries, tags and image turns stay quick (1-2 s), but reader math took 8-39 s a passage and 1 of 12 came back empty at `max_tokens`, so `_llm_convert_math` also sends `reasoning_effort: minimal` (4-15 s, 0 of 16 empty; `xray` took 1-3 s but dropped the sum over tapers from the multitaper formula every time).
-- `workhorse:8010` serves Inkling2-mini since 2026-12-22 and takes images; it still answers to `gamma`. If it goes back to the text-only 12B, remove it from `vision`.
+- **`reasoning_effort` only to the router**, which translates levels per model. Asked directly, Qwen4 with thinking switched off and Muse both answer `minimal` with 400: until 2026-12-29 that left reader math with no working fallback. `enable_thinking: false` is accepted by all of them; Inkling and Muse think anyway. Never send the router both: `enable_thinking: false` wins and becomes `none`, at which Inkling thinks longer than at `minimal`.
+- Inkling for every role (Dave, 2026-12-22) except the reader, on Muse since 2026-12-29 (Dave) because math was the one slow job. 2026-12-29, 4 passages x 3, reader's own prompt, none empty or left with LaTeX: `uv` 3-10 s, `violet` 2-4 s, `xray` 2-4 s (Qwen4 opened one passage with "Let me rewrite this", which would be read aloud).
+- The memory service (`agent-memory` repo) has its own pair in `memory/clients.py`: workhorse Muse, then lilbuddy Qwen4.
 
 History and reasons, from before the router (names meant other models then):
 
@@ -40,28 +45,27 @@ History and reasons, from before the router (names meant other models then):
 - **`:8020` is never a primary in `models.json`**: Dave loads other models onto it by hand, and as a primary every turn would evict them (demoted 2026-08-18). pi is the exception: its primary is `lrv-p01/xray` on `:8020` (since 2026-11-26, bar a few hours on Qwen4 on 2026-12-18), with `lb-gufo/xray` on `lilbuddy:8030` as first fallback, set in `~/.config/octavius/env` (see [pi-brain.md](pi-brain.md)). Same reason summaries are workhorse-first: they fire at conversation end, long after Dave moved on.
 - **lilbuddy's two slots** (`--parallel 2`) are shared by the main and vision primaries — fine for one user; a voice turn plus two concurrent image threads queue.
 - **workhorse** (vLLM, open, 64K ctx, text-only) is shared with pi_harness's research agents (6 concurrent requests measured, none queued), which is why subagent `capacity` is 3. Main hop 3 there means voice survives lilbuddy and lilripper both being down.
-- **Remaining hole (deferred by Dave):** lilripper + workhorse down strands consults, reader and summaries; lilbuddy + lilripper down strands image turns.
+- **Remaining hole (deferred by Dave):** with lilbuddy down, losing lilripper too strands consults, summaries and the reader, and losing workhorse too strands the reader (math then falls to local `strip_latex`). Main, vision and pi need all three down.
 
 Role specifics:
 
 - **Subagent dispatcher** (`subagent_dispatcher.py`) routes by `role`: `primary` (first try / concurrency, with optional `secondary` as concurrency overflow only) and `fallback` (the single per-call HTTP failover target). **It keeps only the first `fallback`** (`elif ep.role == "fallback" and fallback is None`), so a second one is dead config. Cross-host resilience therefore goes in `fallback`, not `secondary`. Capacity on vLLM is a guess — its concurrency is not readable from `/v1/models`.
 - **Model is per endpoint, not per domain**: `subagent.py::_model_for_url` resolves it from the chain entry matching the assigned URL. Per-domain models would need a `model` key on `SUBAGENT_DOMAINS`. Only email/research/tasks consults use this chain; `web_search`/`read_url` are main-agent tools.
-- **Reader**: single endpoint per call, but its second entry is the failover target (`ReaderSettings.llm_fallback_url/model`, read via `_role_single(..., index=1)`; a half-configured entry raises). `reader_text._llm_convert_math` tries each before degrading to local `strip_latex`. Sends `enable_thinking: false` (with thinking on, the 12B spent all 8192 `max_tokens` reasoning and returned null after ~53 s). A models.json listing a single `reader` entry means "no fallback"; the default fallback applies only when the file omits `reader`. **Trap:** `LLMChainClient.complete()` merges per-URL `params` from the **main** chain, and both reader URLs are also main-chain hops, so `params` set there silently apply to reader calls (none today).
+- **Reader**: single endpoint per call, but its second entry is the failover target (`ReaderSettings.llm_fallback_url/model`, read via `_role_single(..., index=1)`; a half-configured entry raises). `reader_text._llm_convert_math` tries each before degrading to local `strip_latex`. Math sends `reasoning_effort: minimal` to the router and `enable_thinking: false` to a direct server; tables and figures send only the latter (with thinking on, the 12B spent all 8192 `max_tokens` reasoning and returned null after ~53 s). A models.json listing a single `reader` entry means "no fallback"; the default fallback applies only when the file omits `reader`. **Trap:** `LLMChainClient.complete()` merges per-URL `params` from the **main** chain, and both reader URLs are also main-chain hops, so `params` set there silently apply to reader calls (none today).
 - **Summary/tags**: `SummaryClient` is not an `LLMChainClient` but carries a model **per URL** (`summary_model` / `summary_fallback_model`; one model for both URLs was a guaranteed 400 once routers stopped sharing aliases). Payloads send `enable_thinking: false` with `max_tokens` 1024 (summary) / 768 (tags). A failed summary is invisible: history just ends up unsummarised and untagged. **Only the summary primary comes from `models.json`**: the fallback is `OCTAVIUS_SUMMARY_FALLBACK_URL` / `OCTAVIUS_SUMMARY_FALLBACK_MODEL` (env or code default), so a second `summary` entry in the file is ignored.
-- **Vision** stays a separate chain (`vision_llm_client`, `agent.py`'s `use_vision`) because the main chain's third hop is chosen for availability, not modality: separate chains stop a future "add another fallback" edit from widening where an image turn can land. Never add workhorse's text-only 12B here.
+- **Vision** has the same hops as main today (all three take images, checked 2026-12-29) but stays a separate chain (`vision_llm_client`, `agent.py`'s `use_vision`): separate chains stop a future "add another fallback" edit from widening where an image turn can land.
 
-## Endpoint catalogs (re-curled 2026-10-28; they churn — re-curl before trusting)
+## Endpoint catalogs (re-curled 2026-12-29; they churn — re-curl before trusting)
 
 `complete_with_tools` uses each *entry's* model (payload model ignored) and fails over on any 4xx/5xx, so an alias missing from an endpoint hard-400s and silently burns a hop. Dave rebuilds catalogs; after any router work, a config naming a missing alias is the first suspect (the cause on 2026-08-26 and 2026-10-28).
 
-- `lilripper:8010` (llama.cpp, auth): `uv` only, text-only. Unused by Octavius.
-- `lilripper:8020` (**vLLM**, auth): `xray` = `Inkling-2-Mini-W4A16-g128-gptq` (a looping MoE; also answers to `inkling-2-mini` and `qwen3.8-27b`), `max_model_len` 267520, takes images (checked 2026-11-27), pi's first fallback.
-- `lilbuddy:8030` (**Gufo**, open): `xray` = `qwen4-35b-a3b`, 262144 ctx, text+image (checked 2026-12-18). pi's primary only; no `models.json` role uses it. A different model from `:8020`'s `xray`, and it shares lilbuddy's GPU with `:8010`.
-- `workhorse:8010` (**vLLM**, open): `gamma`, `max_model_len` 65536, text-only.
-- `triplestuffed:8010`: no longer serves `gemma4-12b`; 502 on 2026-10-31. Unused. (Also pulled once on 2026-08-08 as a zombie: listed fine, never generated, so failover burned the full 120 s read timeout.)
-- `lilbuddy:8010` (llama.cpp router, open, 12 aliases, all `--parallel 2`): loaded `gemma4-26b-a4b` (295k ctx, `--ubatch-size 2048`, text+image+video) and `nemotron-3.5-super` (307k ctx, text+image+video); unloaded `DEFAULT`, `agents-a1-4b`, `gemma4-12b` (text+image+audio — a different build from workhorse's), `muse-glimmer-30b`, `neohorse-1-9b`, `ornith-1.5-9b`, `qwen3.5-4b`, `qwen3.5-9b`, `qwen3.6-35b-a3b-mtp-q4-{code,general}`.
-- **Modalities churn too**: read `architecture.input_modalities` before assuming a hop takes images, in either direction.
-- **Keep each endpoint's consumers on one alias**: two roles naming different models on one router thrash it between resident models. Today workhorse's four consumers all name `gamma`; lilbuddy's two name `gemma4-26b-a4b`.
+- `lilripper:8088` (**model router**, auth): `gamma` Gemma4-12B, `xray` Qwen4-35B-A3B, `uv` Inkling2-mini (343296 ctx), `violet` Muse-Glimmer-1.5-30B (200000), `jade` NemoChonk-Nano-95B, `big`; `rose`/`radio` when loaded. It lists only tiers that work now, with `served_model`. `GET /status` says what is loaded.
+- `lilbuddy:8030` (**Gufo**, open): `qwen4-35b-a3b`, 262144 ctx, text+image. No aliases.
+- `workhorse:8010` (**vLLM**, open): `muse-glimmer-1.5-30b`, 200000 ctx, text+image; also answers to `glimmer`, `xray`, `gamma`, `local`.
+- `lilbuddy:8010` (llama.cpp router, open): `gemma4-12b` loaded; `gemma4-26b-a4b`, `ornith-1.5-9b`, `neohorse-1-9b`, `agents-a1-4b` listed but unloaded. Unused by Octavius since 2026-12-29: the 26B would load on request, beside Qwen4 on the same GPU.
+- `lilbuddy:8020`: `bge-m3`.
+- **Modalities churn too**: read `architecture.input_modalities` (llama.cpp) or send an image before assuming a hop takes images, in either direction.
+- **Keep each endpoint's consumers on one alias**: two roles naming different models on one llama.cpp router thrash it between resident models.
 
 ### Inspecting a llama.cpp router
 

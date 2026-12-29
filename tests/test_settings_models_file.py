@@ -61,26 +61,28 @@ class ModelsFileTests(unittest.TestCase):
     def test_absent_file_falls_back_to_code_defaults(self):
         _, st = self._load()
         self.assertEqual(st.llm_chain[0]["url"], "http://lilripper:8088/v1/chat/completions")
-        self.assertEqual(st.llm_chain[0]["model"], "violet")
+        self.assertEqual(st.llm_chain[0]["model"], "uv")
 
     def test_code_defaults_match_live_routing(self):
         """With no models.json the code defaults must be today's live routing."""
         _, st = self._load()
         router = "http://lilripper:8088/v1/chat/completions"
         wh = "http://workhorse:8010/v1/chat/completions"
-        lb = "http://lilbuddy:8010/v1/chat/completions"
-        pair = [(router, "violet"), (wh, "gamma")]
-        self.assertEqual([(e["url"], e["model"]) for e in st.llm_chain], pair)
-        self.assertEqual([(e["url"], e["model"]) for e in st.vision_llm_chain], pair)
+        lb = "http://lilbuddy:8030/v1/chat/completions"
+        pair = [(router, "uv"), (lb, "qwen4-35b-a3b")]
+        chain = [*pair, (wh, "muse-glimmer-1.5-30b")]
+        self.assertEqual([(e["url"], e["model"]) for e in st.llm_chain], chain)
+        self.assertEqual([(e["url"], e["model"]) for e in st.vision_llm_chain], chain)
         self.assertEqual(
             st.subagent_llm_chain,
             [
-                {"url": router, "model": "violet", "role": "primary", "capacity": 3},
-                {"url": lb, "model": "gemma4-26b-a4b", "role": "fallback", "capacity": 2},
+                {"url": router, "model": "uv", "role": "primary", "capacity": 3},
+                {"url": lb, "model": "qwen4-35b-a3b", "role": "fallback", "capacity": 2},
             ],
         )
         self.assertEqual(
-            [(st.reader.llm_url, st.reader.llm_model), (st.reader.llm_fallback_url, st.reader.llm_fallback_model)], pair
+            [(st.reader.llm_url, st.reader.llm_model), (st.reader.llm_fallback_url, st.reader.llm_fallback_model)],
+            [(router, "violet"), (lb, "qwen4-35b-a3b")],
         )
         self.assertEqual(
             [(st.summary_url, st.summary_model), (st.summary_fallback_url, st.summary_fallback_model)], pair
@@ -160,7 +162,7 @@ class ModelsFileTests(unittest.TestCase):
             ]}
         })
         self.assertEqual(st.summary_model, "primary-m")
-        self.assertEqual(st.summary_fallback_model, "gamma")
+        self.assertEqual(st.summary_fallback_model, "qwen4-35b-a3b")
 
     def test_reader_fallback_reads_the_second_entry(self):
         """The reader is single-endpoint per call, but the role's second entry
@@ -195,10 +197,10 @@ class ModelsFileTests(unittest.TestCase):
             os.environ.pop(var, None)
         _, st = self._load()
         pi = st.pi_brain
-        self.assertEqual(pi.fallback_models, ("router/uv", "lb-unified/gemma4-26b-a4b", "wh-vllm/gamma"))
+        self.assertEqual(pi.fallback_models, ("lb-gufo/qwen4-35b-a3b", "wh-vllm/glimmer"))
         self.assertEqual((pi.failover_cooldown_s, pi.silence_timeout_s), (300.0, 30.0))
         self.assertEqual((pi.first_output_timeout_s, pi.tool_timeout_s), (60.0, 120.0))
-        self.assertEqual(pi.model_contexts["wh-vllm/gamma"], 65536)
+        self.assertEqual(pi.model_contexts["wh-vllm/glimmer"], 131072)
         os.environ["OCTAVIUS_PI_FALLBACK_MODELS"] = " a/b , c/d ,"
         os.environ["OCTAVIUS_PI_FAILOVER_COOLDOWN_S"] = "60"
         os.environ["OCTAVIUS_PI_SILENCE_TIMEOUT_S"] = "12.5"

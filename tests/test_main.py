@@ -5,6 +5,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from unittest import mock
 
+from settings import settings
+
 try:
     from fastapi.testclient import TestClient
     import main
@@ -179,7 +181,7 @@ class MainTests(unittest.TestCase):
         self.assertIn("mcp", body)
         self.assertEqual(body["mcp"]["connected_servers"], 2)
         self.assertIn("llm_chain", body)
-        self.assertEqual(body["llm_chain"]["configured_endpoints"], 2)
+        self.assertEqual(body["llm_chain"]["configured_endpoints"], len(settings.llm_chain))
         # Embedding chain is reported so a tripped embedder is visible without
         # grepping journalctl. It deliberately does NOT feed `degraded`: search
         # falls back to keyword matching, so Octavius still answers.
@@ -221,7 +223,7 @@ class MainTests(unittest.TestCase):
                 data = client.get("/api/chat-models").json()
         self.assertEqual(data["default"], "auto")
         self.assertEqual(data["models"][0], {"id": "auto", "label": "Auto"})
-        self.assertIn("violet", [m["id"] for m in data["models"]])
+        self.assertIn("inkling", [m["id"] for m in data["models"]])
         self.assertIsInstance(data["enabled"], bool)
 
     def test_ui_pages_carry_content_security_policy(self):

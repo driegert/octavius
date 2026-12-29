@@ -44,7 +44,7 @@ Browser / Android / Matrix sidecar ──/ws──> FastAPI (main.py)
                                               │  websocket_session.py + ws_* mixins
                                               ├─ STT: faster-whisper (127.0.0.1:8502) + Silero VAD
                                               ├─ turn brain, per turn:
-                                              │    pi (live; OCTAVIUS_BRAIN=pi, code default native): `pi --mode rpc` per conversation, primary router/violet (Inkling2-mini),
+                                              │    pi (live; OCTAVIUS_BRAIN=pi, code default native): `pi --mode rpc` per conversation, primary router/uv (Inkling2-mini),
                                               │        tools via pi_harness + Octavius's own tools on 127.0.0.1:8032
                                               │    native (agent.py): streaming loop, ~20 core tools
                                               │        ├─ direct: web search/read, vault, papers, reader, PDF, download, memory, history
@@ -100,6 +100,7 @@ Tests: `tests/test_<module>.py` per subsystem; WebSocket behaviour in `tests/tes
 - **Run `scripts/octavius-models check` before blaming the app** (native chains, vision, reader, summary, subagents). A rotated token (401) and a vanished alias (400) both look like ordinary failovers; `/health`'s `endpoints_rejecting_credentials` and per-endpoint `last_error_kind` say which. → `config-and-secrets.md`
 - **Model catalogs and modalities churn.** Re-curl `/v1/models` (llama.cpp routers expose launch args there) before trusting an alias, `--parallel`, or image support. → `model-routing.md`
 - **`max_tokens` on a thinking model must budget for reasoning**, or it returns `finish_reason: length` with empty content. gemma4 puts reasoning in `reasoning_content`. → `model-routing.md`
+- **Router tier names (`uv`, `violet`, `xray`) get moved between models**, and a moved name passes every reachability check. Read the `serves …` part of `octavius-models check`; ask direct servers for plain model ids, not aliases. → `model-routing.md`
 - **Name each url once per chain in `models.json`**: endpoints are told apart by url, so two router models in one chain would be taken for one. `MODEL_ROUTER_KEY` must reach only `lilripper:8088`. → `model-routing.md`, `config-and-secrets.md`
 - **Treat an unreachable MCP server as fatal at startup.** `connect_all()` catches connect errors and marks the server `connect_failed` in `/health` → `mcp.servers`, yet a web-search URL pointing at an unconfigured port crash-looped the service on 2026-08-26, so loopback MCP units must be up first. The other startup blocker is `assert_history_serveable`: `OCTAVIUS_DB_PATH` must match sites.toml's `[corpora.history] database` and the search sidecars must exist (see the startup log). → `mcp-servers.md`, `history-and-search.md`
 - **CSP: no inline `<script>`, `on*=` handlers, `style="..."`, `eval`, or `javascript:` URLs**; third-party JS is vendored; KaTeX via `katex.render`, never `renderToString`. → `frontend.md`

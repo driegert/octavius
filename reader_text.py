@@ -14,7 +14,7 @@ from urllib.parse import unquote
 import httpx
 
 from service_clients import llm_client, vision_llm_client
-from settings import settings
+from settings import ROUTER_ORIGIN, settings
 
 from reader_store import (
     get_document,
@@ -282,16 +282,20 @@ async def _llm_convert_math(_client: httpx.AsyncClient, text: str) -> str:
             # Thinking off: a rewrite needs no reasoning, and with it on gamma (Gemma4-12B) spent all
             # 8192 tokens thinking and returned no content (53 s, then the fallback) where
             # it answers correctly in under a second without (measured 2026-10-31).
-            "chat_template_kwargs": {"enable_thinking": False},
-            # violet (Inkling2-mini) ignores that switch. Without this it took 8-39 s a passage and
-            # 1 of 12 hit max_tokens with no content; with it 4-15 s, 0 of 16 (2026-12-22).
-            "reasoning_effort": "minimal",
-            # Still room for a model that ignores the switch and thinks anyway; 2048 could
+            # Set below, per server. Still room for a model that ignores the switch and thinks anyway; 2048 could
             # truncate mid-think, leaving an UNCLOSED think block that THINK_RE can't strip.
             "max_tokens": 8192,
             "temperature": 0.1,
             "stream": False,
         }
+        if url.startswith(f"{ROUTER_ORIGIN}/"):
+            # Inkling2-mini cannot stop thinking. Without a level it took 8-39 s a passage and 1 of
+            # 12 hit max_tokens with no content (2026-12-22). Not with enable_thinking as well: the
+            # router then asks for "none", at which Inkling thinks about a quarter longer (2026-12-29).
+            payload["reasoning_effort"] = "minimal"
+        else:
+            # Direct Qwen4 answers 400 to both together, and Muse to "minimal".
+            payload["chat_template_kwargs"] = {"enable_thinking": False}
         try:
             raw = await llm_client.complete(payload, urls=[url])
             result = THINK_RE.sub("", raw or "").strip()
