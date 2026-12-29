@@ -1,0 +1,24 @@
+# Daily retention sweep of the Matrix sidecar's spool. A SYSTEM unit, run as the spool's owner:
+# the sidecar resets the dir to 0755 at every start (which also masks any ACL), so dave's
+# octavius-media-gc cannot delete here. `find` because octavius-matrix cannot read /home/dave.
+#
+# NOT installed by writing this file. To install:
+#   sudo cp deploy/octavius-matrix-media-gc.{service,timer} /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now octavius-matrix-media-gc.timer
+
+[Unit]
+Description=Delete Matrix media spool files at least 45 days old
+RequiresMountsFor=/media/extra_stuff
+ConditionPathIsMountPoint=/media/extra_stuff
+
+[Service]
+Type=oneshot
+User=octavius-matrix
+Group=octavius-matrix
+# Regular files directly in the spool only; -mtime +44 = 45 full days or more.
+ExecStart=/usr/bin/find /media/extra_stuff/octavius/matrix_media -maxdepth 1 -type f -mtime +44 -print -delete
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/media/extra_stuff/octavius/matrix_media

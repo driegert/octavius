@@ -1,5 +1,5 @@
-# Daily retention sweep of Octavius's media spool dirs (client_media/ and the
-# Matrix sidecar's matrix_media/). See scripts/octavius-media-gc.
+# Daily retention sweep of Octavius's upload dir. See scripts/octavius-media-gc.
+# The Matrix spool belongs to another user: octavius-matrix-media-gc.service sweeps it.
 #
 # NOT installed or activated by writing this file. To install:
 #   cp deploy/octavius-media-gc.{service,timer} ~/.config/systemd/user/
@@ -7,11 +7,11 @@
 # Dry-run first: scripts/octavius-media-gc
 
 [Unit]
-Description=Delete Octavius media spool files older than 45 days
+Description=Delete Octavius uploaded media older than 45 days
 RequiresMountsFor=/media/extra_stuff
 ConditionPathIsMountPoint=/media/extra_stuff
 
 [Service]
 Type=oneshot
 WorkingDirectory=/home/dave/school_lab/git_repositories/octavius
-ExecStart=/usr/bin/uv run python scripts/octavius-media-gc --apply --days 45
+ExecStart=%h/.local/bin/uv run python scripts/octavius-media-gc --apply --days 45 --dir /media/extra_stuff/octavius/client_media

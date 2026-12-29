@@ -1,0 +1,12 @@
+# NOT installed by writing this file. See octavius-matrix-media-gc.service.
+
+[Unit]
+Description=Daily Matrix media spool cleanup
+
+[Timer]
+OnCalendar=*-*-* 04:20:00
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

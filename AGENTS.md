@@ -87,7 +87,7 @@ History: `history.py` (bootstrap, recording), `history_store.py` (queries, inbox
 
 Frontend (`static/`): `octavius.css` + page CSS; `app-common.js`; `/`: `index-app.js`, `index-audio.js`, `index-orb.js`; shared `voice-capture.js`, `math-render.js`; `/reader`: `reader-app.js`, `reader-original.js`, `reader-chat.js`; `/inbox`: `inbox-app.js`; `vendor/` (marked, KaTeX).
 
-Scripts: `scripts/octavius-models`, `scripts/octavius-media-gc` (+ `deploy/` timer units), `scripts/reader-backfill-heading-levels`, `scripts/math-speech-eval`.
+Scripts: `scripts/octavius-models`, `scripts/octavius-media-gc` (uploads; the Matrix spool has its own system unit, both in `deploy/`), `scripts/reader-backfill-heading-levels`, `scripts/math-speech-eval`.
 
 Tests: `tests/test_<module>.py` per subsystem; WebSocket behaviour in `tests/test_websocket_session.py` plus `tests/test_ws_{media,reader,item_chat,delegation}.py`; `tests/fake_pi_rpc.py` scripts a pi process for `test_pi_brain.py`.
 

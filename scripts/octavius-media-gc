@@ -5,8 +5,11 @@ Two directories accumulate media and nothing else ever removes it: the
 Octavius upload dir (`OCTAVIUS_MEDIA_UPLOAD_DIR`, default
 /media/extra_stuff/octavius/client_media/) and the Matrix sidecar's spool
 (/media/extra_stuff/octavius/matrix_media/). The sidecar does not clean its
-own spool (checked 2026-10-30: no retention code in matrix-agent-sidecar), so
-this script manages both. The directory list is `OCTAVIUS_MEDIA_SPOOL_DIRS`
+own spool (checked 2026-10-30: no retention code in matrix-agent-sidecar), and
+only its owner, octavius-matrix, can delete there: the system unit
+deploy/octavius-matrix-media-gc.service does that with `find`. The daily user
+timer runs this script on the upload dir only (`--dir`). Run by hand it reports
+on both, but `--apply` as dave fails on the Matrix spool. The directory list is `OCTAVIUS_MEDIA_SPOOL_DIRS`
 (colon-separated), else those two defaults; `--dir` overrides it.
 
 Selection: only regular files that sit DIRECTLY inside a spool dir, whose
