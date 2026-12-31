@@ -16,8 +16,8 @@ phase 1: an assistant message is spoken only once its ``message_end`` says
 agent.py does. Image turns, vision threads, item chat and file turns stay native.
 
 Guardrails pi lacks (checked in step 1): pi has no tool-round cap, so this module
-counts ``turn_end``, steers at ``STEER_AT_ROUND`` and aborts at
-``settings.max_tool_rounds``. Confirmations that octavius-guard asks for over RPC
+counts ``turn_end``, steers at ``PiBrainSettings.steer_round`` and aborts at
+``max_rounds``. Confirmations that octavius-guard asks for over RPC
 (``extension_ui_request``, vikunja writes) are spoken as a question; Dave's next
 transcript or text input answers it (``WebSocketSessionHandler._spawn_turn``).
 """
@@ -43,10 +43,10 @@ from tts import breaks_outside_math
 
 log = logging.getLogger(__name__)
 
-STEER_AT_ROUND = 5
 STEER_MESSAGE = (
     "[System note: You have used many tool calls. Summarize what you've found so far "
-    "and respond to Dave now. Do not make more tool calls.]"
+    "and respond to Dave now. Do not make more tool calls for this reply; his next message "
+    "starts fresh.]"
 )
 ROUND_CAP_REPLY = (
     "I ran into a limit on how many tool calls I can make. Could you try rephrasing your request?"
@@ -68,6 +68,8 @@ NO_WORDS = re.compile(
 CONFIRM_VALUE_CHARS = 80
 STDOUT_LIMIT = 64 * 1024 * 1024  # one JSONL record can carry a whole tool result or image
 ABORT_SETTLE_S = 10.0
+CLEAR_QUEUE_TIMEOUT_S = 2.0
+COMPACTING_STATUS = "Tidying up the conversation..."
 COMMAND_TIMEOUT_S = 30.0
 # /warm (pi_harness extensions/octavius-warm.ts) reports through this status key.
 WARM_STATUS_KEY = "octavius-warm"
@@ -182,6 +184,45 @@ def _larger_context_hop(manager: "PiProcessManager", failed: int, tried: set) ->
     return None
 
 
+async def _abort(proc: "PiRpcProcess") -> None:
+    """Abort pi's run. The queue goes first: after an abort pi carries on with queued steers."""
+    try:
+        await proc.command("clear_queue", timeout=CLEAR_QUEUE_TIMEOUT_S)
+    except asyncio.TimeoutError:
+        log.warning("pi: clear_queue timed out; aborting anyway")
+    await proc.command("abort", timeout=ABORT_SETTLE_S)
+
+
+async def _send_prompt(proc: "PiRpcProcess", message: str, compaction_s: float, on_compaction) -> dict:
+    """Send a prompt and wait for pi's acknowledgement.
+
+    pi compacts an over-full session before it acknowledges, so time spent compacting does
+    not count against COMMAND_TIMEOUT_S; it has its own limit, ``compaction_s``.
+    """
+    task = asyncio.create_task(proc.command("prompt", timeout=COMMAND_TIMEOUT_S + compaction_s, message=message))
+    try:
+        waited = 0.0
+        announced = False
+        last = time.monotonic()
+        while True:
+            done, _ = await asyncio.wait({task}, timeout=0.2)
+            if done:
+                return task.result()
+            now = time.monotonic()
+            if proc.compacting:
+                if not announced:
+                    announced = True
+                    await on_compaction()
+            else:
+                waited += now - last
+            last = now
+            if waited > COMMAND_TIMEOUT_S:
+                raise asyncio.TimeoutError
+    finally:
+        if not task.done():
+            task.cancel()
+
+
 async def _stop_run(proc: "PiRpcProcess", events: asyncio.Queue, on_event=None) -> bool:
     """Abort pi's current run and wait for it to settle. False: pi is stuck or gone.
 
@@ -189,7 +230,7 @@ async def _stop_run(proc: "PiRpcProcess", events: asyncio.Queue, on_event=None) 
     may be pending), so the turn's bookkeeping stays true.
     """
     try:
-        await proc.command("abort", timeout=ABORT_SETTLE_S)
+        await _abort(proc)
         while True:
             ev = await asyncio.wait_for(events.get(), ABORT_SETTLE_S)
             if on_event is not None:
@@ -397,6 +438,8 @@ class PiRpcProcess:
         # pi thinking level now set, and the one the process started with (read on first change).
         self.thinking: str | None = None
         self.default_thinking: str | None = None
+        # pi is summarizing the session (compaction_start seen, no compaction_end yet).
+        self.compacting = False
 
     @property
     def alive(self) -> bool:
@@ -443,6 +486,8 @@ class PiRpcProcess:
                 ):
                     self._warm_report(record.get("statusText"))
                     continue
+                if record.get("type") in ("compaction_start", "compaction_end"):
+                    self._note_compaction(record)
                 if self._events is not None:
                     self._events.put_nowait(record)
                 elif record.get("type") == "extension_ui_request" and record.get("method") in (
@@ -467,6 +512,17 @@ class PiRpcProcess:
             if not line:
                 return
             self._stderr_tail.append(line.decode("utf-8", "replace").rstrip()[:300])
+
+    def _note_compaction(self, record: dict) -> None:
+        self.compacting = record.get("type") == "compaction_start"
+        if self.compacting:
+            log.info("pi: compacting the session (%s)", record.get("reason"))
+        elif record.get("errorMessage"):
+            log.warning("pi: %s", str(record["errorMessage"])[:200])
+        else:
+            result = record.get("result") or {}
+            log.info("pi: compaction %s, %s -> %s tokens", "aborted" if record.get("aborted") else "done",
+                     result.get("tokensBefore"), result.get("estimatedTokensAfter"))
 
     def _warm_report(self, text) -> None:
         try:
@@ -1111,8 +1167,18 @@ async def stream_pi_turn(
         silence = getattr(settings.pi_brain, "silence_timeout_s", 30.0)
         first_budget = max(silence, getattr(settings.pi_brain, "first_output_timeout_s", 60.0))
         tool_budget = getattr(settings.pi_brain, "tool_timeout_s", 120.0)
+        steer_round = settings.pi_brain.steer_round
+        max_rounds = settings.pi_brain.max_rounds
+        compaction_budget = settings.pi_brain.compaction_timeout_s
+        compaction_announced = False
         tried: set[int] = set()
         pending_ui: str | None = None  # a confirm pi is waiting on
+
+        async def announce_compaction() -> None:
+            nonlocal compaction_announced
+            if status_callback and not compaction_announced:
+                compaction_announced = True
+                await status_callback(COMPACTING_STATUS)
 
         async def drain(ev: dict) -> None:
             """Bookkeeping for events that arrive while a failed run is being stopped."""
@@ -1154,7 +1220,7 @@ async def stream_pi_turn(
                     # From here pi may be running (or about to), even if the ack never comes:
                     # a cancel or timeout during it must still reach the abort in `finally`.
                     settled = False
-                    resp = await proc.command("prompt", message=outgoing)
+                    resp = await _send_prompt(proc, outgoing, compaction_budget, announce_compaction)
                     if not resp.get("success"):
                         settled = True
                         raise PiTurnError(f"pi rejected the prompt: {resp.get('error')}")
@@ -1166,6 +1232,9 @@ async def stream_pi_turn(
                     tool_until_budget = tool_budget
                     empty_output = False  # a "length" stop with nothing in it
                     got_output = False  # the model has not produced anything for this request yet
+                    answered = False  # the latest assistant message was a final answer
+                    steered = False
+                    compacting = False
                     # The silence watchdog: pi's own timeouts are minutes long, so a hop that
                     # accepts the request and never generates (a "zombie") would hold the
                     # turn. Any streaming event, thinking included, resets it; it is off
@@ -1189,6 +1258,18 @@ async def stream_pi_turn(
                             except asyncio.TimeoutError:
                                 if quiet_until is not None and time.monotonic() >= quiet_until and tools_running:
                                     raise ToolTimeout(f"a tool ran longer than {tool_until_budget:g}s") from None
+                                if quiet_until is not None and time.monotonic() >= quiet_until and compacting:
+                                    if answered:
+                                        # Dave has his answer; only the housekeeping after it is stuck.
+                                        log.warning("pi: compaction ran past %gs after the answer; stopping it",
+                                                    compaction_budget)
+                                        if not await _stop_run(proc, events, drain):
+                                            await manager.discard(conv_id)
+                                        settled = True
+                                        break
+                                    raise HopFailure(
+                                        "timeout", f"compaction on {hop} ran longer than {compaction_budget:g}s",
+                                    ) from None
                                 if quiet_until is not None and time.monotonic() >= quiet_until:
                                     budget = silence if got_output else first_budget
                                     raise HopFailure("timeout", f"no output from {hop} for {budget:g}s") from None
@@ -1211,6 +1292,7 @@ async def stream_pi_turn(
                             if msg.get("role") != "assistant":
                                 continue
                             stop = msg.get("stopReason")
+                            answered = False
                             if stop == "error":
                                 provider_error = msg.get("errorMessage") or "provider error"
                             elif stop in ("stop", "length"):
@@ -1223,6 +1305,7 @@ async def stream_pi_turn(
                                 if stop == "length" and not text and not has_tool_call:
                                     # max_tokens spent on reasoning (docs/runbooks/model-routing.md, gemma4): nothing to say.
                                     empty_output = True
+                                answered = bool(text) and not has_tool_call
                                 if text:
                                     answer_parts.append(text)
                                     for sentence in split_sentences(text):
@@ -1246,14 +1329,32 @@ async def stream_pi_turn(
                             await _record_tool(history_session, ev, tool_args.pop(ev.get("toolCallId", ""), {}))
                         elif etype == "turn_end":
                             rounds += 1
-                            if rounds == STEER_AT_ROUND:
-                                await proc.command("steer", message=STEER_MESSAGE)
-                            elif rounds >= settings.max_tool_rounds:
-                                await proc.command("abort", timeout=ABORT_SETTLE_S)
+                            if answered:
+                                if steered or rounds >= max_rounds:
+                                    # The steer can reach pi while it is already writing the answer;
+                                    # pi would then deliver it afterwards and answer a second time.
+                                    if not await _stop_run(proc, events, drain):
+                                        await manager.discard(conv_id)
+                                    settled = True
+                                    break
+                            elif rounds >= max_rounds:
+                                if not await _stop_run(proc, events, drain):
+                                    await manager.discard(conv_id)
                                 settled = True
                                 answer_parts.append(ROUND_CAP_REPLY)
                                 yield ROUND_CAP_REPLY
                                 break
+                            elif rounds >= steer_round and not steered:
+                                steered = True
+                                await proc.command("steer", message=STEER_MESSAGE)
+                        elif etype == "compaction_start":
+                            compacting = True
+                            quiet_until = time.monotonic() + compaction_budget
+                            await announce_compaction()
+                        elif etype == "compaction_end":
+                            compacting = False
+                            got_output = False  # the shortened context is a cold prefill
+                            quiet_until = arm()
                         elif etype == "extension_ui_request":
                             pending_ui = ev.get("id") if ev.get("method") == "confirm" else None
                             async for sentence in _handle_ui_request(session, proc, ev):
@@ -1351,7 +1452,7 @@ async def stream_pi_turn(
             if not settled and proc.alive:
                 # Barge-in, reset or error mid-turn: stop pi before the next prompt.
                 try:
-                    await proc.command("abort", timeout=ABORT_SETTLE_S)
+                    await _abort(proc)
                 except Exception:
                     log.warning("pi abort failed; discarding the process", exc_info=True)
                     await manager.discard(conv_id)

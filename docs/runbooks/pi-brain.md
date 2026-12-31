@@ -9,7 +9,9 @@ Opt-in via `OCTAVIUS_BRAIN=pi` (default `native`); **live since 2026-10-31** (`O
 - Voice and text turns run on a long-lived `pi --mode rpc` process per conversation, launched through `pi_harness/scripts/pi-octavius` (the `octavius` profile: email/calendar/vault/vikunja/web tools direct, `scholar` as the only subagent).
 - `pi_brain.stream_pi_turn` has `stream_agent_turn`'s contract; `run_turn` picks one per turn (`pi_brain.wants_pi`). Image turns, vision threads, item chat and file turns stay native.
 - SQLite stays authoritative: a fresh or crashed process is seeded with a compact transcript of the in-memory `Conversation`.
-- pi has no round cap, so `pi_brain` counts `turn_end`, steers at 5 and aborts at `max_tool_rounds`.
+- pi has no round cap, so `pi_brain` counts `turn_end` per reply: at `OCTAVIUS_PI_STEER_ROUND` (15) it steers pi to answer now, at `OCTAVIUS_PI_MAX_ROUNDS` (20) it stops the turn with an apology. The count resets with every message; it is not a limit on the conversation. `OCTAVIUS_MAX_TOOL_ROUNDS` (7) caps only the native agent.
+- A steer can cross the final answer; pi would deliver it afterwards and answer twice. So once a steered turn has an answer, `pi_brain` stops the run. Every abort sends `clear_queue` first, because pi carries on with queued messages after a bare `abort`.
+- pi compacts by itself near the model's context window (`contextWindow` − 16384), after an answer or before acknowledging a prompt. While it does, the silence and acknowledgement limits are off, `OCTAVIUS_PI_COMPACTION_TIMEOUT_S` (300) applies, and the client shows "Tidying up the conversation...".
 - Processes are reaped after `OCTAVIUS_PI_IDLE_REAP_S` (4 h), killed on reset, load and shutdown, and re-keyed on `restore_session`.
 - pi never gets `OCTAVIUS_*` env vars (`child_env` strips them).
 
@@ -54,3 +56,14 @@ Octavius-driven over RPC (`set_model`); pi's own auto-retry is off.
 `OCTAVIUS_PI_LAUNCHER`, `OCTAVIUS_PI_BIN` (the user service's PATH lacks `~/.local/bin`), `OCTAVIUS_PI_PATH` (prepended to pi's PATH only: the service's PATH finds `/usr/bin/node` 18, which cannot run pi 1.4.0, so the live env points it at nvm's Node 24 — bump it when nvm's version changes; without it every pi start fails with `enableCompileCache` and every warm reports "pi process exited"), `OCTAVIUS_PI_MODEL`, `OCTAVIUS_PI_TURN_TIMEOUT_S` (600), `OCTAVIUS_PI_CONFIRM_TIMEOUT_S` (55), `OCTAVIUS_PI_WARM` (on), `OCTAVIUS_PI_WARM_DEBOUNCE_S` (5), `OCTAVIUS_PI_WARM_RETRY_S` (60), `OCTAVIUS_PI_TOOLS_PORT` (8032), `OCTAVIUS_PI_IDLE_REAP_S`. `/health` → `pi_brain`.
 
 Tests: `tests/test_pi_brain.py` runs against `tests/fake_pi_rpc.py` (a scripted `pi --mode rpc` subprocess); `tests/test_pi_tools_server.py`; `tests/test_chat_model.py`.
+
+## Opening an Octavius session in a terminal
+
+Octavius reseeds a new process from a short transcript (20 messages, 6000 characters), so after a restart or a reap the full context is only in pi's session file, under `~/.local/state/octavius-pi/sessions/`. To continue it by hand:
+
+```bash
+set -a; source ~/.config/model-router.env; set +a
+PI_OCTAVIUS_MODEL=router/uv ../pi_harness/scripts/pi-octavius --fork <session id or prefix>
+```
+
+`--fork` leaves the original untouched. What is said there never reaches Octavius's history, and the `mcp__octavius__*` tools (notes, memory, reader) are absent, because their token exists only inside the service.

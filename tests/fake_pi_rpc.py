@@ -1,7 +1,9 @@
 """A scripted stand-in for `pi --mode rpc`, for tests/test_pi_brain.py.
 
 Reads JSONL commands on stdin and answers like pi 1.4.0's RPC mode. The prompt's
-last line picks the script: TOOL, CONFIRM, LOOP, SLOW, SLOWTOOL, THINK, DIE, ERROR, SPEAKSTALL, SPEAKERR, LATE, or anything
+last line picks the script: TOOL, CONFIRM, LOOP, LATESTEER (answers while the steer is on its
+way, then answers the steer too), COMPACT (compacts after answering), PRECOMPACT (compacts before
+acknowledging the prompt), COMPACTHANG, SLOW, SLOWTOOL, THINK, DIE, ERROR, SPEAKSTALL, SPEAKERR, LATE, or anything
 else for a plain two-sentence answer. Every command received is appended to
 $FAKE_PI_LOG (one JSON line each) so tests can see aborts, steers and prompts.
 
@@ -232,6 +234,34 @@ def run(prompt: str) -> None:
             time.sleep(0.01)
             if aborted(poll()):
                 return
+    elif script == "LATESTEER":
+        while True:
+            assistant("Searching again.", stop="toolUse")
+            emit({"type": "turn_end"})
+            cmd = poll(0.1)
+            if cmd and cmd["type"] == "steer":
+                respond(cmd, data={"disposition": "queued"})
+                break
+            if aborted(cmd):
+                return
+        assistant("The real answer.")
+        emit({"type": "turn_end"})
+        for _ in range(10):  # pi has already taken the steer off its queue: only an abort stops it
+            if aborted(poll(0.05)):
+                return
+        assistant("About those tool calls.")
+        emit({"type": "turn_end"})
+    elif script in ("COMPACT", "COMPACTHANG"):
+        assistant("Answered.")
+        emit({"type": "turn_end"})
+        emit({"type": "compaction_start", "reason": "threshold"})
+        if script == "COMPACTHANG":
+            while not aborted(poll(0.05)):
+                pass
+            return
+        time.sleep(1.0)
+        emit({"type": "compaction_end", "reason": "threshold", "aborted": False, "willRetry": False,
+              "result": {"tokensBefore": 350000, "estimatedTokensAfter": 21000}})
     elif script == "SLOW":
         emit({"type": "message_start", "message": {"role": "assistant", "content": [], "stopReason": "pending"}})
         while True:
@@ -270,6 +300,11 @@ def main() -> None:
         elif cmd["type"] == "prompt":
             # "_ack_delay": {model: seconds} holds back the prompt's acknowledgement.
             time.sleep(fail_config().get("_ack_delay", {}).get(model, 0))
+            if cmd.get("message", "").endswith("PRECOMPACT"):
+                emit({"type": "compaction_start", "reason": "threshold"})
+                time.sleep(1.0)
+                emit({"type": "compaction_end", "reason": "threshold", "aborted": False, "willRetry": False,
+                      "result": {"tokensBefore": 350000, "estimatedTokensAfter": 21000}})
             respond(cmd, data={"disposition": "started"})
             run(cmd.get("message", ""))
         else:

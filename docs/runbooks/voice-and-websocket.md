@@ -12,7 +12,7 @@ Read this before changing the `/ws` protocol, STT/VAD/`audio_done` behaviour, ta
 
 ## Turn behaviour
 
-- The agent buffers sentences during tool-call rounds and only emits spoken text once tool use is done. Rounds are capped at `OCTAVIUS_MAX_TOOL_ROUNDS` (7) with a nudge to stop from round 5-6. Tool results are truncated to 4000 chars. Qwen `<think>...</think>` is stripped before display or TTS. History trims to 40 messages.
+- The agent buffers sentences during tool-call rounds and only emits spoken text once tool use is done. Rounds are capped at `OCTAVIUS_MAX_TOOL_ROUNDS` (7) with a nudge to stop from round 5-6 (native agent; pi has its own caps, see [pi-brain.md](pi-brain.md)). Tool results are truncated to 4000 chars. Qwen `<think>...</think>` is stripped before display or TTS. History trims to 40 messages.
 - **Channel-aware style**: `stream_agent_turn(source=...)` folds a per-turn directive into `messages[0]` (same mechanism as the memory block): `voice` → short, spoken, no markdown; every other source (`text`/`matrix`/`image`/`file`/`inbox_chat`) → light markdown, complete answers. Base `settings.system_prompt` is channel-neutral; `VOICE_STYLE`/`TEXT_STYLE` in `agent.py` are the knobs. Default `voice`. The prompt is in memory, so a change needs a restart.
 - **Barge-in**: `handle_stt_start` cancels any in-flight `turn_task` (LLM stream + TTS). A no-op in normal flows; Android uses it for "interrupt while speaking" (energy-gated detector during playback).
 

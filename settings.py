@@ -209,6 +209,12 @@ class PiBrainSettings:
     first_output_timeout_s: float = 60.0
     # A tool that runs longer than this is cut off with a spoken apology (3x for the subagent tool).
     tool_timeout_s: float = 120.0
+    # Model requests per reply: at `steer_round` pi is told to answer now, at `max_rounds` the
+    # turn is stopped. Separate from max_tool_rounds, which caps the native agent.
+    steer_round: int = 15
+    max_rounds: int = 20
+    # Longest a context compaction may take; the silence limit is off while one runs.
+    compaction_timeout_s: float = 300.0
     # Context window (tokens) per hop, for moving a context-overflow turn to a bigger one.
     # A hop missing here is never chosen as the bigger one.
     model_contexts: dict = field(default_factory=lambda: dict(DEFAULT_PI_MODEL_CONTEXTS))
@@ -828,6 +834,9 @@ def load_settings() -> Settings:
             silence_timeout_s=_env_float("OCTAVIUS_PI_SILENCE_TIMEOUT_S", 30.0),
             first_output_timeout_s=_env_float("OCTAVIUS_PI_FIRST_OUTPUT_TIMEOUT_S", 60.0),
             tool_timeout_s=_env_float("OCTAVIUS_PI_TOOL_TIMEOUT_S", 120.0),
+            steer_round=_env_int("OCTAVIUS_PI_STEER_ROUND", 15),
+            max_rounds=_env_int("OCTAVIUS_PI_MAX_ROUNDS", 20),
+            compaction_timeout_s=_env_float("OCTAVIUS_PI_COMPACTION_TIMEOUT_S", 300.0),
             model_contexts=_env_json("OCTAVIUS_PI_MODEL_CONTEXTS", dict(DEFAULT_PI_MODEL_CONTEXTS)),
             reader_models=_env_json("OCTAVIUS_PI_READER_MODELS", [dict(m) for m in DEFAULT_PI_READER_MODELS]),
             chat_models=_env_json("OCTAVIUS_PI_CHAT_MODELS", [dict(m) for m in DEFAULT_PI_CHAT_MODELS]),

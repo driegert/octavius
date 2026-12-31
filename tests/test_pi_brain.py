@@ -5,6 +5,7 @@ abort and the confirm round trip are exercised end to end.
 """
 
 import asyncio
+import dataclasses
 import json
 import os
 import stat
@@ -213,9 +214,50 @@ class PiBrainTests(unittest.IsolatedAsyncioTestCase):
         types = [c["type"] for c in self.commands()]
         self.assertIn("steer", types)
         self.assertIn("abort", types)
+        self.assertLess(types.index("clear_queue"), types.index("abort"))  # or pi runs the queued steer
+        self.assertEqual(self.manager.starts, 1)
         # The process survives and takes the next turn.
         out, _ = await self.turn(session, "hi")
         self.assertEqual("".join(out), "Hello there. How are you?")
+
+    async def test_an_answer_that_crosses_the_steer_ends_the_turn(self):
+        # 2026-12-31: the steer landed after the answer, so Dave got a second reply about tool
+        # calls and then the round-cap apology.
+        session = _Session(self.manager)
+        out, _ = await self.turn(session, "LATESTEER")
+        self.assertEqual("".join(out), "The real answer.")
+        self.assertEqual(session.state.conversation.get_messages()[-1]["content"], "The real answer.")
+        out, _ = await self.turn(session, "hi")
+        self.assertEqual("".join(out), "Hello there. How are you?")
+        self.assertEqual(self.manager.starts, 1)
+
+    async def test_an_answer_on_the_last_round_is_not_apologised_for(self):
+        self.use_cfg(steer_round=9, max_rounds=2)
+        out, _ = await self.turn(_Session(self.manager), "TOOL")
+        self.assertEqual("".join(out), "Found three. The first is from Alice.")
+
+    def use_cfg(self, **over):
+        self.cfg = dataclasses.replace(self.cfg, **over)
+        self.settings.pi_brain = self.cfg
+        self.manager.cfg = self.cfg
+
+    async def test_compaction_is_not_silence(self):
+        # Both places pi compacts: after an answer, and before it acknowledges a prompt.
+        self.use_cfg(silence_timeout_s=0.4, first_output_timeout_s=0.4)
+        session = _Session(self.manager)
+        with mock.patch.object(pi_brain, "COMMAND_TIMEOUT_S", 0.7):
+            for script, reply in (("COMPACT", "Answered."), ("PRECOMPACT", "Hello there. How are you?")):
+                out, statuses = await self.turn(session, script)
+                self.assertEqual("".join(out), reply)
+                self.assertEqual(statuses, [pi_brain.COMPACTING_STATUS])
+        self.assertEqual(self.manager.failover.failovers, 0)
+        self.assertEqual((self.manager.starts, self.manager.failures), (1, 0))
+
+    async def test_a_stuck_compaction_after_the_answer_just_ends_the_turn(self):
+        self.use_cfg(compaction_timeout_s=0.3)
+        out, _ = await self.turn(_Session(self.manager), "COMPACTHANG")
+        self.assertEqual("".join(out), "Answered.")
+        self.assertEqual(self.manager.failover.failovers, 0)
 
     async def test_closing_mid_turn_aborts_pi(self):
         session = _Session(self.manager)
