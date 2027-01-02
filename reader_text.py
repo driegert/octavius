@@ -15,6 +15,7 @@ import httpx
 
 from service_clients import llm_client, vision_llm_client
 from settings import ROUTER_ORIGIN, settings
+from tts import SENTENCE_END
 
 from reader_store import (
     get_document,
@@ -31,18 +32,6 @@ log = logging.getLogger(__name__)
 READER_PATH = Path(settings.reader.directory)
 READER_PATH.mkdir(parents=True, exist_ok=True)
 
-# A sentence ends at . ! or ? and whitespace, except after an abbreviation academic
-# writing uses mid-sentence: each piece is its own TTS call, so a false break is a
-# pause (and a highlight jump) in the middle of "Smith et al. (2020) found". Nor does
-# one end before a lower-case word ("by U.S. state governors") or after a capital
-# initial ("U.S. Senate", "D. J. Thomson"). "et al." can also end a sentence, so it
-# still breaks before a capital letter.
-SENTENCE_END = re.compile(
-    r'(?<=[.!?])'
-    r'(?<!\be\.g\.)(?<!\bE\.g\.)(?<!\bi\.e\.)(?<!\bI\.e\.)(?<!\bcf\.)(?<!\bCf\.)'
-    r'(?<!\bvs\.)(?<!\bFig\.)(?<!\bFigs\.)(?<!\bEq\.)(?<!\bEqs\.)(?<!\b[A-Z]\.)'
-    r'(?:(?<!\bet al\.)\s+(?![a-z])|(?<=\bet al\.)\s+(?=[A-Z]))'
-)
 HEADING_RE = re.compile(r'^(#{1,3})\s+(.+)$', re.MULTILINE)
 # Inline $...$ follows Pandoc's rule, as static/math-render.js does: no space just
 # inside either dollar, no digit right after the closing one, no blank line inside.

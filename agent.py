@@ -12,14 +12,11 @@ from service_clients import llm_client, vision_llm_client
 from settings import settings
 from subagent import _unwrap_double_encoded_args, parse_xml_tool_calls
 import tools as local_tools
-from tts import breaks_outside_math
+from tts import REPLY_SENTENCE_END, breaks_outside_math
 
 log = logging.getLogger(__name__)
 
 THINK_RE = re.compile(r"<think>.*?</think>", re.DOTALL)
-
-# Sentence-ending punctuation followed by space or end-of-string
-SENTENCE_END = re.compile(r'(?<=[.!?])\s+')
 
 # Per-turn response-style directive, folded into the system message based on the
 # channel the turn arrived on (see `stream_agent_turn`'s `source`). The base
@@ -406,7 +403,7 @@ async def stream_agent_turn(
         # --- Final text response (no tool calls) ---
         # Yield the sentences, then whatever follows the last break
         start = 0
-        for gap in breaks_outside_math(SENTENCE_END, sentence_buffer):
+        for gap in breaks_outside_math(REPLY_SENTENCE_END, sentence_buffer):
             sentence = sentence_buffer[start:gap.start()].strip()
             start = gap.end()
             if sentence:

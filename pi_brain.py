@@ -40,7 +40,7 @@ from collections.abc import AsyncGenerator
 from dataclasses import dataclass, field
 
 from settings import settings
-from tts import breaks_outside_math
+from tts import REPLY_SENTENCE_END, breaks_outside_math
 
 log = logging.getLogger(__name__)
 
@@ -52,7 +52,6 @@ STEER_MESSAGE = (
 ROUND_CAP_REPLY = (
     "I ran into a limit on how many tool calls I can make. Could you try rephrasing your request?"
 )
-SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 SEED_MESSAGES = 20
 SEED_CHARS_PER_MESSAGE = 800
 SEED_TOTAL_CHARS = 6000
@@ -269,9 +268,6 @@ def tool_label(pi_tool_name: str) -> str:
     return settings.tool_labels.get(f"{server}_{tool}") or settings.tool_labels.get(tool, tool)
 
 
-_SENTENCE_GAP = re.compile(r"(?<=[.!?])\s+")
-
-
 def split_sentences(text: str) -> list[str]:
     """Sentences for the voice, each carrying the break that followed it.
 
@@ -282,7 +278,7 @@ def split_sentences(text: str) -> list[str]:
     text = text.strip()
     out = []
     start = 0
-    for match in breaks_outside_math(_SENTENCE_GAP, text):
+    for match in breaks_outside_math(REPLY_SENTENCE_END, text):
         sentence = text[start:match.start()].strip()
         gap = match.group()
         start = match.end()

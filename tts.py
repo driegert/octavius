@@ -52,6 +52,10 @@ _ET_AL = re.compile(r'\b(et al)\.', re.IGNORECASE)
 # the number ("2x2" and "1920x1080" already read as "2 by 2"; "0x1F" is untouched).
 _MULTIPLIER = re.compile(r'(\d(?:[\d,]*\d)?(?:\.\d+)?)[x\u00d7](?!\w|\.\d)')
 _INITIALISM = re.compile(r'\b(?:[A-Z]\.){2,}(?=[\s,;:)]|$)')
+# A title before a name ("Dr. Smith"): the same false stop in a long sentence, about 0.7 s,
+# sometimes with a stray sound ("Ms. A. Smith"; three voices, 2027-01-01). "Dr" and "Prof"
+# are still read as "doctor" and "professor". Before the initials, so "Dr. J. Smith" gets both.
+_TITLE = re.compile(r'\b(Dr|Prof|Mr|Mrs|Ms)\.(?=\s+[A-Z])')
 # A name's initials ("Donald J. Trump", "D. J. Thomson"): in a long sentence Phonon takes the
 # period for a sentence end and stops for about 0.8 s (five voices, 2027-01-01; a short
 # sentence reads fine). Without the period the pause is gone. "Plan B. Then", "Appendix A.
@@ -146,6 +150,7 @@ def speechify(text: str) -> str:
     cleaned = _MD_HEADING.sub('', cleaned)
     cleaned = _MD_LIST.sub('', cleaned)        # only line-leading markers (real lists)
     cleaned = _ET_AL.sub(r'\1', cleaned)
+    cleaned = _TITLE.sub(r'\1', cleaned)
     cleaned = _NAME_INITIALS.sub(lambda m: m.group(0).replace('.', ''), cleaned)
     cleaned = _MULTIPLIER.sub(r'\1 times', cleaned)
     cleaned = _DASH_RANGE.sub(r'\1 to ', cleaned)
@@ -187,6 +192,25 @@ _LETTER_Z = re.compile(r'\b[Zz]\b')
 SPEECH_MATH_TIMEOUT_S = 4.0
 SPEECH_MATH_COOLDOWN_S = 60.0
 _speech_math_down_until = 0.0
+
+
+# A sentence ends at . ! or ? and whitespace, except after an abbreviation academic
+# writing uses mid-sentence: each piece is its own TTS call, so a false break is a
+# pause (and a highlight jump) in the middle of "Smith et al. (2020) found". Nor does
+# one end before a lower-case word ("by U.S. state governors") or after a capital
+# initial ("U.S. Senate", "D. J. Thomson") or a title ("Dr. Smith"). "et al." can also end a sentence, so it
+# still breaks before a capital letter.
+SENTENCE_END = re.compile(
+    r'(?<=[.!?])'
+    r'(?<!\be\.g\.)(?<!\bE\.g\.)(?<!\bi\.e\.)(?<!\bI\.e\.)(?<!\bcf\.)(?<!\bCf\.)'
+    r'(?<!\bvs\.)(?<!\bFig\.)(?<!\bFigs\.)(?<!\bEq\.)(?<!\bEqs\.)(?<!\b[A-Z]\.)'
+    r'(?<!\bDr\.)(?<!\bProf\.)(?<!\bMr\.)(?<!\bMrs\.)(?<!\bMs\.)'
+    r'(?:(?<!\bet al\.)\s+(?![a-z])|(?<=\bet al\.)\s+(?=[A-Z]))'
+)
+# The same for a reply, which is split into clips as it is spoken: "Donald J. Trump" must
+# reach the voice whole. A reply's line breaks are its own (list items, paragraphs), not a
+# PDF's wrapping, so after a full stop one always ends the sentence, "Plan B.\n- next" too.
+REPLY_SENTENCE_END = re.compile(r'(?<=[.!?])[^\S\n]*\n\s*|' + SENTENCE_END.pattern)
 
 
 def breaks_outside_math(pattern: re.Pattern, text: str) -> list[re.Match]:

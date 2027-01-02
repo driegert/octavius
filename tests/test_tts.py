@@ -136,6 +136,12 @@ class SpeechifyTests(unittest.TestCase):
         # These read fine, and "rehousing"/"mousing" are left alone.
         self.assertEqual(speechify("Houses, rehousing, mousing"), "Houses, rehousing, mousing")
 
+    def test_titles_lose_their_period(self):
+        self.assertEqual(speechify("Ask Dr. Smith, Prof. Lee, Mr. Roy, Mrs. Hall or Ms. Chan."),
+                         "Ask Dr Smith, Prof Lee, Mr Roy, Mrs Hall or Ms Chan.")
+        self.assertEqual(speechify("by Dr. J. Smith"), "by Dr J Smith")
+        self.assertEqual(speechify("I saw the Dr."), "I saw the Dr.")
+
     def test_initials_in_a_name_lose_their_period(self):
         for written, spoken in (
             ("President Donald J. Trump announced", "President Donald J Trump announced"),
@@ -282,6 +288,25 @@ class SpeakableTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await tts.speakable(r"So $\mu$ here."), "So mu here.")
             self.assertEqual(await tts.speakable(r"And $\sigma$ there."), "And sigma there.")
         self.assertEqual(convert.call_count, 1)
+
+    def test_a_title_does_not_end_a_sentence(self):
+        from pi_brain import split_sentences
+        from reader_text import split_sentences as reader_sentences
+
+        text = "Ask Dr. Smith, Prof. Lee, Mr. Roy, Mrs. Hall or Ms. Chan. Then call."
+        want = ["Ask Dr. Smith, Prof. Lee, Mr. Roy, Mrs. Hall or Ms. Chan.", "Then call."]
+        self.assertEqual(reader_sentences(text), want)
+        self.assertEqual([s.strip() for s in split_sentences(text)], want)
+
+    def test_a_reply_is_not_split_inside_a_name(self):
+        from pi_brain import split_sentences
+
+        text = "It was signed by Donald J. Trump. See Smith et al. (2020), e.g. Fig. 2. Done!"
+        self.assertEqual(split_sentences(text), [
+            "It was signed by Donald J. Trump. ", "See Smith et al. (2020), e.g. Fig. 2. ", "Done!"])
+        lines = "1. Take Plan B.\n2. lower case item.\n\nThen stop."
+        self.assertEqual("".join(split_sentences(lines)), lines)
+        self.assertIn("2. lower case item.\n\n", [s[-len("2. lower case item.\n\n"):] for s in split_sentences(lines)])
 
     def test_breaks_skip_equations(self):
         pattern = re.compile(r"(?<=[.!?])\s+")

@@ -67,8 +67,7 @@ class DelegationMixin:
 
 
     async def _proactive_speak(self, msg: ProactiveMessage) -> None:
-        from agent import SENTENCE_END
-        from tts import speakable, synthesize
+        from tts import REPLY_SENTENCE_END, speakable, synthesize
 
         spoken = msg.text.split("\n\n===TOOL DATA", 1)[0].strip()
         if not spoken:
@@ -95,7 +94,7 @@ class DelegationMixin:
             return
 
         await self.send_json("status", "Speaking...")
-        parts = SENTENCE_END.split(spoken)
+        parts = REPLY_SENTENCE_END.split(spoken)
         sentences = [prelude + parts[0]] + parts[1:] if parts else [full]
         for sentence in sentences:
             sentence = sentence.strip()
