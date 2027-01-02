@@ -193,7 +193,9 @@ it (see "Step 3 result").
   under Octavius's state dir) is a working cache of the model's context. If a
   pi session is missing or a process crashed mid-turn, Octavius starts a fresh
   pi session and seeds it from SQLite (a compact transcript of recent turns in
-  the first prompt) rather than trying to repair pi's file. A turn that failed
+  the first prompt) rather than trying to repair pi's file. (Since 2026-12-31 a
+  saved session is reopened first; the transcript is the fallback. See
+  "Reopening a session" in `docs/runbooks/pi-brain.md`.) A turn that failed
   before `agent_settled` is recorded as failed, not half-written.
 - **`load_conversation` keeps today's semantics**: it starts a *new*
   conversation row seeded from the old one (`websocket_session.py`

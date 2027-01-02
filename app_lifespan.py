@@ -11,6 +11,7 @@ from fastapi import FastAPI
 from history import HistoryRecorder
 from history_enrichment import drain_inflight
 from pi_brain import PiProcessManager
+from pi_sessions import PiSessionStore
 from pi_tools_server import PiToolsServer
 from reader_store import fail_stale_processing_documents, purge_temporary_documents
 from settings import settings
@@ -66,7 +67,7 @@ async def lifespan(app: FastAPI):
     # OCTAVIUS_BRAIN=pi: voice/text turns run on pi processes (pi_brain.py).
     app.state.pi_brain = None
     if settings.pi_brain.enabled:
-        app.state.pi_brain = PiProcessManager(settings.pi_brain)
+        app.state.pi_brain = PiProcessManager(settings.pi_brain, sessions=PiSessionStore(history.connect))
         # Octavius's own tools for pi, on a loopback-only port (never on this app).
         # If it cannot start, pi still runs, without those tools.
         app.state.pi_tools = PiToolsServer(port=settings.pi_brain.tools_port)

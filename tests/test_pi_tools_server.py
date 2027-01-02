@@ -265,6 +265,8 @@ class BindingLifecycleTests(unittest.IsolatedAsyncioTestCase):
         class Proc:
             tool_token = proc.tool_token
             turns = 0
+            resumed_from = None
+            resumed_tokens = 0
             alive = True
             lock = asyncio.Lock()
             last_used = 0

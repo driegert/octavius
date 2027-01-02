@@ -19,6 +19,15 @@ CREATE TABLE IF NOT EXISTS conversations (
 CREATE INDEX IF NOT EXISTS idx_conversations_service
     ON conversations(service, started_at);
 
+-- pi's session file per conversation (pi_sessions.py): lets a restarted pi process reopen it.
+CREATE TABLE IF NOT EXISTS pi_sessions (
+    conversation_id   INTEGER PRIMARY KEY REFERENCES conversations(id),
+    session_file      TEXT    NOT NULL,
+    synced_message_id INTEGER NOT NULL,           -- the file holds the conversation up to here
+    thinking          TEXT,                       -- pi's starting thinking level
+    updated_at        TEXT    NOT NULL
+);
+
 -- Messages (individual turns)
 CREATE TABLE IF NOT EXISTS messages (
     id                INTEGER PRIMARY KEY AUTOINCREMENT,

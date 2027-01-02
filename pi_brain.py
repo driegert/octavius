@@ -5,9 +5,10 @@ With ``OCTAVIUS_BRAIN=pi``, voice and text turns run on a long-lived
 the ``octavius`` profile) instead of agent.py's loop. Octavius keeps everything
 else: STT, TTS, the WebSocket protocol and the history DB, which stays the
 authoritative record. A pi session is a working cache of the model's context:
-when a process is missing or died, the next turn starts a fresh one and seeds it
-with a compact transcript of the in-memory ``Conversation`` (itself loaded from
-SQLite on restore/attach/load).
+when a process is missing or died, the next one reopens the conversation's saved pi
+session (``pi_sessions.py``); without a usable one it starts fresh, seeded with a compact
+transcript of the in-memory ``Conversation`` (itself loaded from SQLite on
+restore/attach/load).
 
 ``stream_pi_turn`` has ``agent.stream_agent_turn``'s contract (an async
 generator of sentences), so ``run_turn`` treats both brains alike. Speaking rule,
@@ -69,6 +70,11 @@ CONFIRM_VALUE_CHARS = 80
 STDOUT_LIMIT = 64 * 1024 * 1024  # one JSONL record can carry a whole tool result or image
 ABORT_SETTLE_S = 10.0
 CLEAR_QUEUE_TIMEOUT_S = 2.0
+RESUMING_STATUS = "Picking the conversation back up..."
+# A reopened session is a cold prefill: Inkling reads ~3,200 tokens/s at 70k (2026-12-31), and
+# slows as the context grows. The first-output budget grows by a second per this many tokens until it has answered once.
+RESUME_TOKENS_PER_S = 1500
+SAVE_SESSION_TIMEOUT_S = 3.0
 COMPACTING_STATUS = "Tidying up the conversation..."
 COMMAND_TIMEOUT_S = 30.0
 # /warm (pi_harness extensions/octavius-warm.ts) reports through this status key.
@@ -345,7 +351,8 @@ def conversation_read_private(conn, conv_id: int, launcher: str) -> bool:
     return False
 
 
-def build_seed(messages: list[dict], private: bool = False) -> str:
+def build_seed(messages: list[dict], private: bool = False,
+               title: str = "Earlier in this conversation, restored from history") -> str:
     """Compact transcript of earlier user/assistant turns for a fresh pi session.
 
     ``private``: the conversation read private data earlier, so the seed carries
@@ -368,7 +375,7 @@ def build_seed(messages: list[dict], private: bool = False) -> str:
         return ""
     return (
         (f"{TAINT_MARKER} This conversation read Dave's private data earlier.\n" if private else "")
-        + "[Earlier in this conversation, restored from history]\n"
+        + f"[{title}]\n"
         + "\n".join(lines)
         + "\n[End of earlier conversation]"
     )
@@ -438,6 +445,10 @@ class PiRpcProcess:
         # pi thinking level now set, and the one the process started with (read on first change).
         self.thinking: str | None = None
         self.default_thinking: str | None = None
+        self.session_file: str | None = None
+        # Set when the process reopened a saved session: its last synced message id and size.
+        self.resumed_from: int | None = None
+        self.resumed_tokens = 0
         # pi is summarizing the session (compaction_start seen, no compaction_end yet).
         self.compacting = False
 
@@ -751,6 +762,10 @@ class PiProcessManager:
     # conversation id → (model, thinking level or None): a Reader chat's or agent menu's chosen model, tried
     # before the shared chain (stream_pi_turn) and warmed instead of the current hop.
     preferred: dict = field(default_factory=dict)
+    # pi_sessions.PiSessionStore: where to find a conversation's pi session after a restart.
+    sessions: object = None
+    resumes: int = 0
+    resume_failures: int = 0
 
     def __post_init__(self):
         self.failover = FailoverState(
@@ -771,13 +786,78 @@ class PiProcessManager:
                 return proc, False
             if proc is not None:
                 await proc.kill()
-            proc = self._new_process()
-            await proc.start()
-            await self._configure(proc)
+            proc = await self._resume(conv_id)
+            if proc is None:
+                proc = self._new_process()
+                await proc.start()
+                await self._configure(proc)
             self.processes[conv_id] = proc
             self.starts += 1
             log.info("pi: started process %s for conversation %s", proc.proc.pid, conv_id)
             return proc, True
+
+    async def _resume(self, conv_id: int) -> PiRpcProcess | None:
+        """A process on the conversation's saved pi session; None: start a fresh one."""
+        if self.sessions is None:
+            return None
+        proc = None
+        try:
+            saved = await asyncio.to_thread(self.sessions.load, conv_id)
+            if saved is None:
+                return None
+            proc = self._new_process(["--session", saved.session_file])
+            await proc.start()
+            await self._configure(proc)
+            state = (await proc.command("get_state")).get("data") or {}
+            if state.get("sessionFile") != saved.session_file or not state.get("messageCount"):
+                raise PiTurnError("pi did not open the saved session")
+            stats = (await proc.command("get_session_stats")).get("data") or {}
+            proc.session_file = saved.session_file
+            proc.resumed_from = saved.synced_message_id
+            proc.resumed_tokens = int((stats.get("contextUsage") or {}).get("tokens") or 0)
+            # pi restores the session's last thinking level, which a model menu may have set.
+            proc.thinking = state.get("thinkingLevel")
+            proc.default_thinking = saved.thinking or proc.thinking
+            self.resumes += 1
+            log.info("pi: reopened the session of conversation %s (%d messages, %d tokens)",
+                     conv_id, state["messageCount"], proc.resumed_tokens)
+            return proc
+        except Exception as exc:
+            self.resume_failures += 1
+            log.warning("pi: could not reopen the session of conversation %s (%s); starting fresh", conv_id, exc)
+            if proc is not None:
+                await proc.kill()
+            return None
+        except asyncio.CancelledError:
+            if proc is not None:
+                await proc.kill()
+            raise
+
+    async def save_session(self, conv_id: int) -> None:
+        """Note that pi's session file is in step with the history DB. Never raises."""
+        proc = self.processes.get(conv_id)
+        if self.sessions is None or proc is None or not proc.alive or proc.turns == 0:
+            return
+        try:
+            if proc.session_file is None or proc.default_thinking is None:
+                state = (await proc.command("get_state", timeout=SAVE_SESSION_TIMEOUT_S)).get("data") or {}
+                proc.session_file = state.get("sessionFile")
+                if proc.default_thinking is None:  # no menu has changed it, so this is the start level
+                    proc.default_thinking = proc.thinking = state.get("thinkingLevel")
+            if proc.session_file:
+                await asyncio.to_thread(self.sessions.save, conv_id, proc.session_file, proc.default_thinking)
+        except Exception:
+            log.warning("pi: could not save the session of conversation %s", conv_id, exc_info=True)
+
+    async def abandon_session(self, conv_id: int, why: str) -> None:
+        """The session itself is the problem: the next turn starts fresh from a transcript."""
+        log.warning("pi: giving up the session of conversation %s (%s)", conv_id, why)
+        await self.discard(conv_id)
+        if self.sessions is not None:
+            try:
+                await asyncio.to_thread(self.sessions.forget, conv_id)
+            except Exception:
+                log.warning("pi: could not forget the session of conversation %s", conv_id, exc_info=True)
 
     def _new_process(self, extra: list[str] | None = None) -> PiRpcProcess:
         argv = self.argv()
@@ -1018,6 +1098,8 @@ class PiProcessManager:
             "failover": self.failover.health(),
             "processes": sum(1 for p in self.processes.values() if p.alive),
             "starts": self.starts,
+            "resumes": self.resumes,
+            "resume_failures": self.resume_failures,
             "failures": self.failures,
             "last_error": self.last_error,
             "warm": self.warm_stats.health() if self.cfg.warm else {"enabled": False},
@@ -1124,13 +1206,22 @@ async def stream_pi_turn(
     # A process that has had no turn holds no history, whether this call started it
     # or a warm trigger did (request_warm(start=True) starts processes ahead of turns).
     seed = ""
-    if proc.turns == 0:
+    resuming = proc.turns == 0 and proc.resumed_from is not None
+    if resuming:
+        # The session has the conversation up to resumed_from; replay only what came after.
+        prior = await asyncio.to_thread(manager.sessions.messages_after, conv_id, proc.resumed_from)
+        if prior and prior[-1] == {"role": "user", "content": user_text}:
+            prior.pop()  # this turn's own message, already recorded
+        if status_callback:
+            await status_callback(RESUMING_STATUS)
+    if proc.turns == 0 and (prior or not resuming):
         try:
             private = conversation_read_private(history_session.conn, conv_id, manager.cfg.launcher)
         except Exception:
             log.warning("Could not check conversation %s for private reads; seeding it as private", conv_id, exc_info=True)
             private = True
-        seed = build_seed(prior, private=private)
+        seed = build_seed(prior, private=private, **(
+            {"title": "Also said in this conversation since your last reply"} if resuming else {}))
     context = ""
     if getattr(state, "doc_chat_id", None) is not None:
         from local_tool_reader_lookup import place_context
@@ -1166,6 +1257,7 @@ async def stream_pi_turn(
         deadline = started + settings.pi_brain.turn_timeout_s
         silence = getattr(settings.pi_brain, "silence_timeout_s", 30.0)
         first_budget = max(silence, getattr(settings.pi_brain, "first_output_timeout_s", 60.0))
+        first_budget += proc.resumed_tokens / RESUME_TOKENS_PER_S  # 0 once it has answered
         tool_budget = getattr(settings.pi_brain, "tool_timeout_s", 120.0)
         steer_round = settings.pi_brain.steer_round
         max_rounds = settings.pi_brain.max_rounds
@@ -1380,6 +1472,7 @@ async def stream_pi_turn(
                             manager.failover.note_local(hop_idx, kind, provider_error)
                         else:
                             manager.failover.fail(hop_idx, kind, provider_error, generation)
+                    proc.resumed_tokens = 0  # the reopened context is in the model's cache now
                     break  # the turn is answered
                 except ToolTimeout as exc:
                     log.error("pi: %s; stopping the turn", exc)
@@ -1431,6 +1524,8 @@ async def stream_pi_turn(
                         continue
                     next_idx = manager.failover.fail(hop_idx, failure.kind, failure.reason, generation)
                     if next_idx is None:
+                        if resuming and failure.kind == "client_error":
+                            await manager.abandon_session(conv_id, "every model refused it after reopening")
                         raise PiTurnError(f"every model failed; last, {failure}") from failure
                     hop_idx = next_idx
                     if status_callback:
@@ -1439,6 +1534,8 @@ async def stream_pi_turn(
             manager.record_failure(str(exc))
             manager.schedule_recovery()
             if not proc.alive:
+                if resuming and manager.processes.get(conv_id) is proc:
+                    await manager.abandon_session(conv_id, "pi died on it after reopening")
                 await manager.discard(conv_id)
             raise
         except asyncio.TimeoutError as exc:

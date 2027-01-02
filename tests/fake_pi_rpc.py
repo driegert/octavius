@@ -32,6 +32,12 @@ commands: "queue.Queue[dict]" = queue.Queue()
 log_path = os.environ.get("FAKE_PI_LOG")
 model = os.environ.get("PI_OCTAVIUS_MODEL", "fake/model")
 last_script = ""
+# Sessions: one line per prompt in a file beside the log; `--session <path>` reopens one.
+# FAKE_PI_FAIL_FILE's "_session_dies": true makes a reopened session kill pi at its first prompt.
+reopened = "--session" in sys.argv
+session_file = (sys.argv[sys.argv.index("--session") + 1] if reopened
+                else os.path.join(os.path.dirname(log_path or "/tmp/x"), f"session-{os.getpid()}.jsonl"))
+thinking = "medium"
 RESUME_PREFIX = "[System note: the previous attempt"
 
 
@@ -275,8 +281,17 @@ def run(prompt: str) -> None:
     emit({"type": "agent_settled", "aborted": False})
 
 
+def session_lines() -> list[str]:
+    try:
+        return open(session_file).read().splitlines()
+    except OSError:
+        return []
+
+
 def main() -> None:
-    global model
+    global model, thinking
+    for line in session_lines():
+        thinking = json.loads(line).get("thinking", thinking)
     threading.Thread(target=reader, daemon=True).start()
     while True:
         cmd = commands.get()
@@ -297,7 +312,20 @@ def main() -> None:
             else:
                 model = target
                 respond(cmd, data={"provider": cmd.get("provider"), "id": cmd.get("modelId")})
+        elif cmd["type"] == "get_state":
+            respond(cmd, data={"sessionFile": session_file, "messageCount": len(session_lines()),
+                               "thinkingLevel": thinking})
+        elif cmd["type"] == "get_session_stats":
+            respond(cmd, data={"contextUsage": {"tokens": 1500 * len(session_lines())}})
+        elif cmd["type"] == "set_thinking_level":
+            thinking = cmd["level"]
+            respond(cmd)
         elif cmd["type"] == "prompt":
+            if reopened and fail_config().get("_session_dies"):
+                sys.exit(4)
+            if log_path:
+                with open(session_file, "a") as f:
+                    f.write(json.dumps({"thinking": thinking}) + "\n")
             # "_ack_delay": {model: seconds} holds back the prompt's acknowledgement.
             time.sleep(fail_config().get("_ack_delay", {}).get(model, 0))
             if cmd.get("message", "").endswith("PRECOMPACT"):

@@ -76,7 +76,7 @@ WebSocket session:
 
 Agent and tools:
 - `conversation.py` (history state), `agent.py` (native LLM loop, tool calling, style/math directives, think stripping).
-- `pi_brain.py` (pi RPC processes, failover, warming, confirm relay), `pi_tools_server.py` (loopback MCP server exposing local tools to pi).
+- `pi_brain.py` (pi RPC processes, failover, warming, confirm relay), `pi_sessions.py` (which pi session file to reopen), `pi_tools_server.py` (loopback MCP server exposing local tools to pi).
 - `mcp_manager.py` (MCP lifecycle, routing, truncation, reconnect), `subagent.py` (specialist domains), `subagent_dispatcher.py` (endpoint capacity tickets).
 - `tools.py` (local tool dispatch), `local_tool_specs.py` (schemas), `local_tool_*.py` (handlers: `vault`, `reader`, `reader_lookup`, `history`, `memory`, `downloads`, `documents`, `delegations` (dormant), `inbox` (unwired stash helpers)); `local_tool_registry.py` is a compatibility wrapper.
 - `vault_files.py` — path-safe, journaling-denied, atomic hash-guarded vault file I/O.

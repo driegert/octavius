@@ -8,7 +8,7 @@ Opt-in via `OCTAVIUS_BRAIN=pi` (default `native`); **live since 2026-10-31** (`O
 
 - Voice and text turns run on a long-lived `pi --mode rpc` process per conversation, launched through `pi_harness/scripts/pi-octavius` (the `octavius` profile: email/calendar/vault/vikunja/web tools direct, `scholar` as the only subagent).
 - `pi_brain.stream_pi_turn` has `stream_agent_turn`'s contract; `run_turn` picks one per turn (`pi_brain.wants_pi`). Image turns, vision threads, item chat and file turns stay native.
-- SQLite stays authoritative: a fresh or crashed process is seeded with a compact transcript of the in-memory `Conversation`.
+- SQLite stays authoritative. When a conversation's process is gone (restart, reap, load), the next one reopens its saved pi session, see "Reopening a session"; without a usable one it is seeded with a compact transcript of the in-memory `Conversation` (20 messages, 6000 characters).
 - pi has no round cap, so `pi_brain` counts `turn_end` per reply: at `OCTAVIUS_PI_STEER_ROUND` (15) it steers pi to answer now, at `OCTAVIUS_PI_MAX_ROUNDS` (20) it stops the turn with an apology. The count resets with every message; it is not a limit on the conversation. `OCTAVIUS_MAX_TOOL_ROUNDS` (7) caps only the native agent.
 - A steer can cross the final answer; pi would deliver it afterwards and answer twice. So once a steered turn has an answer, `pi_brain` stops the run. Every abort sends `clear_queue` first, because pi carries on with queued messages after a bare `abort`.
 - pi compacts by itself near the model's context window (`contextWindow` − 16384), after an answer or before acknowledging a prompt. While it does, the silence and acknowledgement limits are off, `OCTAVIUS_PI_COMPACTION_TIMEOUT_S` (300) applies, and the client shows "Tidying up the conversation...".
@@ -57,9 +57,19 @@ Octavius-driven over RPC (`set_model`); pi's own auto-retry is off.
 
 Tests: `tests/test_pi_brain.py` runs against `tests/fake_pi_rpc.py` (a scripted `pi --mode rpc` subprocess); `tests/test_pi_tools_server.py`; `tests/test_chat_model.py`.
 
+## Reopening a session
+
+`pi_sessions.py`, table `pi_sessions` (conversation → pi session file, last synced message id, starting thinking level), written after every pi turn.
+
+- A new process for that conversation starts with `--session <file>`. Messages recorded after the synced id (native image or file turns, a crash before the row was written) go into the first prompt as text, with the taint marker if the conversation read private data. The guard finds earlier private reads in the session file itself.
+- The first reply is a cold prefill, about 22 s for 68k tokens on Inkling (~3,200 tokens/s, 2026-12-31); the client shows "Picking the conversation back up...". `/warm` cannot help: a reopened process has no captured payload, so it warms only the template. The first-output limit grows with the session size (`RESUME_TOKENS_PER_S`), or a big session would be taken for a dead model.
+- It starts fresh instead when the file is missing or pi cannot open it. A session that kills pi, or that every model rejects as a bad request, on its first turn is dropped from the table (the file stays). Unreachable models do not drop it.
+- Conversations from before 2026-12-31 have no row and use the transcript. A loaded thread that is not a voice conversation gets a new record, so it does too.
+- `/health` → `pi_brain.resumes`, `resume_failures`.
+
 ## Opening an Octavius session in a terminal
 
-Octavius reseeds a new process from a short transcript (20 messages, 6000 characters), so after a restart or a reap the full context is only in pi's session file, under `~/.local/state/octavius-pi/sessions/`. To continue it by hand:
+Session files are under `~/.local/state/octavius-pi/sessions/`. To continue one by hand:
 
 ```bash
 set -a; source ~/.config/model-router.env; set +a

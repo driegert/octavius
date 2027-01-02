@@ -612,6 +612,10 @@ class WebSocketSessionHandler(
                             tts_model=settings.tts.model if self.state.tts_enabled else None,
                         )
 
+                if use_pi and self.state.history_session:
+                    # Everything of this turn is recorded: pi's session file is in step with it.
+                    await self.ws.app.state.pi_brain.save_session(self.state.history_session.conv_id)
+
                 # Always signal turn-end so the client's audio queue drains
                 # and continuous mode re-arms recording. This must run on
                 # every path: success, empty reply, or exception.
