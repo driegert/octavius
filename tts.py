@@ -52,6 +52,21 @@ _ET_AL = re.compile(r'\b(et al)\.', re.IGNORECASE)
 # the number ("2x2" and "1920x1080" already read as "2 by 2"; "0x1F" is untouched).
 _MULTIPLIER = re.compile(r'(\d(?:[\d,]*\d)?(?:\.\d+)?)[x\u00d7](?!\w|\.\d)')
 _INITIALISM = re.compile(r'\b(?:[A-Z]\.){2,}(?=[\s,;:)]|$)')
+# A name's initials ("Donald J. Trump", "D. J. Thomson"): in a long sentence Phonon takes the
+# period for a sentence end and stops for about 0.8 s (five voices, 2027-01-01; a short
+# sentence reads fine). Without the period the pause is gone. "Plan B. Then", "Appendix A.
+# Results" and "Smith, J. K. The title" are real breaks, so a label word before the
+# initial, a comma before it, or a sentence opener after it rules it out.
+_GAP = r'[ \t]*[ \t\n]'
+_NAME_INITIALS = re.compile(
+    r'(?<![\w.])'
+    r'(?!(?:Plan|Appendix|Section|Part|Figure|Fig|Table|Panel|Group|Type|Class|Grade|Vitamin|Hepatitis'
+    r'|Option|Exhibit|Schedule|Annex|Case|Model|Step|Question|Team|Phase|Unit|Level|Theorem|Lemma)\b)'
+    rf'(?:[A-Z][a-z][\w\'’-]*{_GAP}(?:[A-Z]\.{_GAP})+|(?<!, )[A-Z]\.{_GAP}(?:[A-Z]\.{_GAP})+)'
+    r'(?=[A-Z][\w\'’]*[a-z])'
+    r'(?!(?:The|This|That|These|Those|There|Then|It|Its|He|She|We|They|You|In|On|At|As|If|For|From|But|And|Or|So'
+    r'|However|When|While|Where|What|Why|How|Our|His|Her|Their|My|Your|To|By|With|After|Before|Results)\b)'
+)
 # Number ranges: Phonon reads "2–8%" and "2– 8%" as "two eight percent". An en or em dash
 # between digits is always a range ("2–8%", "2 – 8", "1990–2000", "pp. 12–15"), spaced or not.
 # A plain hyphen is only a range where nothing else is likely: before a percent sign
@@ -131,6 +146,7 @@ def speechify(text: str) -> str:
     cleaned = _MD_HEADING.sub('', cleaned)
     cleaned = _MD_LIST.sub('', cleaned)        # only line-leading markers (real lists)
     cleaned = _ET_AL.sub(r'\1', cleaned)
+    cleaned = _NAME_INITIALS.sub(lambda m: m.group(0).replace('.', ''), cleaned)
     cleaned = _MULTIPLIER.sub(r'\1 times', cleaned)
     cleaned = _DASH_RANGE.sub(r'\1 to ', cleaned)
     cleaned = _HYPHEN_RANGE.sub(lambda m: next(g for g in m.groups() if g) + ' to ', cleaned)

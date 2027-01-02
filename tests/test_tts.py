@@ -59,7 +59,7 @@ class SpeechifyTests(unittest.TestCase):
         self.assertEqual(speechify("published by U.S."), "published by US.")
         self.assertEqual(speechify("by U.S. state governors"), "by US state governors")
         self.assertEqual(speechify("the U.K., and U.S.A.)"), "the UK, and USA)")
-        self.assertEqual(speechify("e.g. D. J. Thomson"), "e.g. D. J. Thomson")
+        self.assertEqual(speechify("e.g. D. J. Thomson"), "e.g. D J Thomson")
 
     def test_strips_bold_and_leading_list_marker(self):
         # The motivating case: "**Important news:** \n1) the weather ..."
@@ -135,6 +135,19 @@ class SpeechifyTests(unittest.TestCase):
         self.assertEqual(speechify("HOUSING"), "Howzing")  # "HOWZING" is heard as "pausing"
         # These read fine, and "rehousing"/"mousing" are left alone.
         self.assertEqual(speechify("Houses, rehousing, mousing"), "Houses, rehousing, mousing")
+
+    def test_initials_in_a_name_lose_their_period(self):
+        for written, spoken in (
+            ("President Donald J. Trump announced", "President Donald J Trump announced"),
+            ("by Donald J.\nTrump", "by Donald J\nTrump"),
+            ("by D. J. Thomson and J. R. R. Tolkien", "by D J Thomson and J R R Tolkien"),
+            ("Sandra D. O'Connor and John Q. McDonald", "Sandra D O'Connor and John Q McDonald"),
+        ):
+            self.assertEqual(speechify(written), spoken)
+        for text in ("We chose Plan B. Then it ended.", "See Appendix A. Results follow.",
+                     "I met Malcolm X. He spoke.", "It lacks vitamin C. Oranges help.",
+                     "Cleveland, W. S. Visualizing Data.", "A. Segment the text"):
+            self.assertEqual(speechify(text), text)
 
     def test_quarter_before_a_year_gets_of(self):
         # Phonon read "Q1 2019" as "Q one two zero one nine".
